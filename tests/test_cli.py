@@ -110,6 +110,12 @@ class StatusTests(unittest.TestCase):
                  "+GCAP: +CGSM\r\n\r\nOK\r\n")
         self.assertEqual(_identity(reply), {"manufacturer": "SIMCOM INCORPORATED", "model": "SIMCOM_SIM7600G-H"})
 
+    def test_identity_ignores_the_echoed_command(self):
+        reply = ('ATI\r\r\n+CMTI: "SM",3\r\nManufacturer: SIMCOM INCORPORATED\r\n'
+                 "Model: SIMCOM_SIM7600G-H\r\nRevision: LE20B06\r\nIMEI: 000000000000000\r\n"
+                 "+GCAP: +CGSM\r\n\r\nOK\r\n")
+        self.assertEqual(_identity(reply), {"manufacturer": "SIMCOM INCORPORATED", "model": "SIMCOM_SIM7600G-H"})
+
 
 class CliTests(unittest.TestCase):
     def test_status_json_is_one_document(self):
