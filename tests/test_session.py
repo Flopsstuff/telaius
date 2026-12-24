@@ -243,7 +243,8 @@ class FailedCallTests(CallBase):
 
         status = read_status(directory)
         self.assertEqual((status["state"], status["final_status"]), ("failed", "failed"))
-        self.assertIn("could not configure", status["end_reason"])
+        self.assertEqual(status["error"], "internal_error: the request failed (xai_error); see the log")
+        self.assertEqual(status["end_reason"], f"error: {status['error']}")
         self.assertFalse((directory / "result.json").exists())
 
     async def test_an_error_after_the_answer_still_saves_a_record(self):
@@ -262,7 +263,7 @@ class FailedCallTests(CallBase):
 
         self.assertTrue(record["answered"])
         self.assertEqual(record["final_status"], "failed")
-        self.assertEqual(record["end_reason"], "error: the modem went away")
+        self.assertEqual(record["end_reason"], "error: modem_not_ready: the modem cannot be reached (OSError); see the log")
         self.assertTrue((directory / "result.json").exists())
         status = read_status(directory)
         self.assertEqual((status["state"], status["final_status"]), ("failed", "failed"))

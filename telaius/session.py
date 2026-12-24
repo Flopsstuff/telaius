@@ -27,7 +27,7 @@ import websockets
 from telaius import realtime
 from telaius.callstore import CANCEL_FILE, call_dir, save_call, write_spec, write_status
 from telaius.config import load_config
-from telaius.errors import ConfigError
+from telaius.errors import ConfigError, public_error
 from telaius.logs import log
 from telaius.modem import IF_AT, IF_PCM, AtChannel, PcmAligner, close_modem, open_modem, open_port
 from telaius.prompts import LANG_HINT, bot_name
@@ -130,9 +130,9 @@ class CallSession:
         try:
             return await self._call()
         except BaseException as e:
-            self.end_reason = f"error: {e}"
-            self._set_state("failed", final_status="failed", end_reason=self.end_reason,
-                            error=f"{type(e).__name__}: {e}", ended_at=stamp())
+            public = public_error(e)
+            self.end_reason = f"error: {public}"
+            self._set_state("failed", final_status="failed", end_reason=self.end_reason, error=public, ended_at=stamp())
             raise
 
     def _open_ports(self):
@@ -168,7 +168,7 @@ class CallSession:
                     self.end_reason, self.final_status = self._cancel_reason, "cancelled"
                 except Exception as e:
                     log.exception("the call failed: %s", e)
-                    self.end_reason, self.final_status = f"error: {e}", "failed"
+                    self.end_reason, self.final_status = f"error: {public_error(e)}", "failed"
                 finally:
                     await self._hangup()
                     await self._report(ws)
