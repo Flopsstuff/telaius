@@ -19,7 +19,7 @@ from pathlib import Path
 
 from telaius.callstore import LOG_FILE, call_dir, read_spec, read_status, write_spec, write_status
 from telaius.config import load_config
-from telaius.errors import TelaiusError
+from telaius.errors import TelaiusError, public_error
 from telaius.lock import ModemLock
 from telaius.logs import log, setup
 from telaius.policy import from_config
@@ -46,7 +46,8 @@ def start_call(spec, out_root, policy=None):
     try:
         pid = _spawn(directory)
     except (OSError, subprocess.SubprocessError, ValueError) as e:
-        error = TelaiusError(f"the call worker did not start: {e}")
+        error = TelaiusError(f"the call worker did not start: {e}", "the call worker did not start")
+        log.error("call %s: %s", directory.name, error)
         _mark_failed(directory, error)
         raise error from e
     # Without the pid here, a worker that dies before writing its own status looks queued forever.
@@ -79,8 +80,8 @@ def _mark_failed(directory, error):
     status = read_status(directory)
     if status.get("state") in ("ended", "failed"):
         return
-    status.update(state="failed", final_status="failed", end_reason=f"error: {error}",
-                  error=f"{type(error).__name__}: {error}", ended_at=stamp())
+    public = public_error(error)
+    status.update(state="failed", final_status="failed", end_reason=f"error: {public}", error=public, ended_at=stamp())
     write_status(directory, status)
 
 

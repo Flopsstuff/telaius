@@ -121,7 +121,7 @@ The call directory exists from the moment the call starts and holds `spec.json` 
   "end_reason": null, "pid": 31337, "started_at": "…", "answered_at": "…", "elapsed": 42.5 }
 ```
 
-`state` runs `created → dialing → ringing → in_call → reporting → ended`, or `failed` if the call never happened; `final_status` is `completed`, `no_answer`, `busy`, `cancelled` or `failed`. A detached call also writes `call.log`. If the worker process dies, readers see `failed` with `end_reason: "error: worker died"`.
+`state` runs `created → dialing → ringing → in_call → reporting → ended`, or `failed` if the call never happened; `final_status` is `completed`, `no_answer`, `busy`, `cancelled` or `failed`. A detached call also writes `call.log`. If the worker process dies, readers see `failed` with `end_reason: "error: worker died"`. A call that fails on an error has `error: "<code>: <reason>"` (the codes of the [MCP](#mcp) error table below, no file system paths) and `end_reason: "error: <code>: <reason>"`; the full error goes to the log (stderr, and `call.log` for a detached call).
 
 To end a call early, write the `cancel` flag file into its directory (any process can) or send `SIGTERM` to the worker. Either way the modem hangs up, the bot is asked for a result and the record is saved as usual:
 
@@ -200,7 +200,10 @@ the code first (the server drops the SDK's usual `Error executing tool …` pref
 Reasons never contain file system paths or the text of unexpected exceptions; the full error is in
 the server's stderr log. Once a call has started, failures during the call (for example xAI) are
 not tool errors: they show up in `get_call_status` / `get_call_result` as `final_status: failed`
-with `end_reason` and `error`.
+with `end_reason: "error: <code>: <reason>"` and `error: "<code>: <reason>"` — the same codes, and
+again without paths, for example `modem_not_ready: the modem cannot be reached (EACCES); see the
+log` or `invalid_input: XAI_API_KEY is not set (environment or .env file)`. The full error is in the
+call's `call.log`.
 
 `result_schema` is a JSON Schema with `"type": "object"` (at most 4 KB and 8 levels deep; anything
 else is `invalid_input`). It becomes the `data` parameter of the bot's `end_call` and

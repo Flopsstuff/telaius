@@ -52,7 +52,8 @@ def _transport():
 def _tty_path(ifnum):
     paths = sorted(glob.glob(TTY_PATTERNS[ifnum]))
     if not paths:
-        raise ModemNotFound(f"no SimTech tty for USB interface {ifnum} ({TTY_PATTERNS[ifnum]})")
+        raise ModemNotFound(f"no SimTech tty for USB interface {ifnum} ({TTY_PATTERNS[ifnum]})",
+                            f"no SimTech tty for USB interface {ifnum}")
     return paths[0]
 
 

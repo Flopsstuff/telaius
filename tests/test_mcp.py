@@ -256,6 +256,70 @@ class McpServerTests(unittest.TestCase):
                               "internal_error")
         self.assertNotIn("/home", text)
 
+    def test_a_missing_modem_tty_is_modem_not_ready_without_the_glob(self):
+        from telaius.modem import _tty_path
+
+        with mock.patch("telaius.modem.glob.glob", return_value=[]), \
+                mock.patch("telaius.mcp_server.modem_status", side_effect=lambda: _tty_path(2)):
+            text = self.error(self.call("get_modem_status"), "modem_not_ready")
+        self.assertNotIn("/dev", text)
+
+    def assert_no_paths(self, *payloads):
+        """`error`, `end_reason` and `summary` name no path (`recording` is meant to be one)."""
+        text = json.dumps([[payload.get(key) for key in ("error", "end_reason", "summary")] for payload in payloads])
+        for path in (str(self.tmp), "/dev", "/home", "/tmp"):
+            self.assertNotIn(path, text)
+
+    def failed_call(self):
+        """The status and the result of the one call made so far, once it is over."""
+        call_id = self.value(self.call("list_calls"))["calls"][0]["call_id"]
+        status = self.wait_until_over(call_id)
+        self.assertEqual((status["state"], status["final_status"]), ("failed", "failed"))
+        return status, self.value(self.call("get_call_result", {"call_id": call_id}))
+
+    def test_a_call_without_an_xai_key_fails_without_the_env_path(self):
+        patch_modem(self, FakeModem())
+        with mock.patch.dict(os.environ, {"XAI_API_KEY": ""}):
+            self.value(self.call("make_call", {"phone_number": NUMBER, "task": "x", "language": "en"}))
+            status, result = self.failed_call()
+        self.assertEqual(status["error"], "invalid_input: XAI_API_KEY is not set (environment or .env file)")
+        self.assertEqual(status["end_reason"], f"error: {status['error']}")
+        self.assert_no_paths(status, result)
+
+    def test_a_modem_io_error_before_the_answer_fails_without_the_path(self):
+        patch_modem(self, FakeModem())
+        patch_xai(self, FakeXai())
+        error = OSError(13, "Permission denied", "/dev/ttyUSB2")
+        with mock.patch("telaius.session.CallSession._open_ports", side_effect=error):
+            self.value(self.call("make_call", {"phone_number": NUMBER, "task": "x", "language": "en"}))
+            status, result = self.failed_call()
+        self.assertEqual(status["error"], "modem_not_ready: the modem cannot be reached (EACCES); see the log")
+        self.assert_no_paths(status, result)
+
+    def test_a_modem_io_error_during_the_call_fails_without_the_path(self):
+        patch_modem(self, FakeModem())
+        patch_xai(self, FakeXai(goodbye=False))
+        from telaius.session import CallSession
+        real_send = CallSession._send
+
+        async def send(session, cmd, wait=3):
+            if cmd == "AT+CPSI?":
+                raise TimeoutError("write timeout on /dev/cdc-wdm0")
+            return await real_send(session, cmd, wait)
+
+        with mock.patch("telaius.session.CallSession._send", send):
+            self.value(self.call("make_call", {"phone_number": NUMBER, "task": "x", "language": "en"}))
+            status, result = self.failed_call()
+        self.assertEqual(result["end_reason"], "error: modem_not_ready: the modem cannot be reached (TimeoutError); see the log")
+        self.assert_no_paths(status, result)
+
+    def test_a_call_whose_worker_did_not_start_has_no_path_in_its_status(self):
+        with mock.patch("telaius.worker._spawn", side_effect=OSError(2, "No such file", "/home/x/python")):
+            self.error(self.call("make_call", {"phone_number": NUMBER, "task": "x", "language": "en"}), "internal_error")
+        status, result = self.failed_call()
+        self.assertEqual(status["error"], "internal_error: the call worker did not start; see the log")
+        self.assert_no_paths(status, result)
+
     def test_an_unreadable_config_is_invalid_input_without_the_path(self):
         (self.tmp / "telaius.toml").write_text("this is = = not toml")
         text = self.error(self.call("list_calls"), "invalid_input")

@@ -31,7 +31,8 @@ def env_value(name, default=None):
 def api_key():
     key = env_value("XAI_API_KEY")
     if not key:
-        raise ConfigError(f"XAI_API_KEY is not set (environment or {env_file()})")
+        raise ConfigError(f"XAI_API_KEY is not set (environment or {env_file()})",
+                          "XAI_API_KEY is not set (environment or .env file)")
     return key
 
 
