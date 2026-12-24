@@ -1,0 +1,26 @@
+# Copy to docker-compose.yml and adjust the device paths: `ls -l /dev/serial/by-id/` shows which
+# ttyUSB node is the SimTech if02 (AT) and if04 (call audio, also the relay) port.
+services:
+  telaius:
+    build: .
+    image: telaius
+    init: true                       # reaps the detached call workers
+    restart: unless-stopped
+    group_add: [dialout]
+    devices:
+      - /dev/ttyUSB2                 # if02: AT commands, SMS
+      - /dev/ttyUSB4                 # if04: call PCM / 16 kHz relay audio
+      - /dev/cdc-wdm0                # QMI
+    volumes:
+      - /dev/serial/by-id:/dev/serial/by-id:ro   # the stable links Telaius looks for
+      - ./config:/config:ro          # telaius.toml (policy, contacts) and .env (XAI_API_KEY, TELAIUS_MCP_TOKEN)
+      - calls:/data/calls
+      - messages:/data/messages
+    ports:
+      - "127.0.0.1:8787:8787"        # this host only
+    read_only: true
+    tmpfs: [/tmp]
+
+volumes:
+  calls:
+  messages:

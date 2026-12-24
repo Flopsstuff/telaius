@@ -1,4 +1,4 @@
-"""`telaius-mcp` on the fakes, for the stdio end-to-end test: `python -m tests.mcp_stdio_server`.
+"""`telaius-mcp` on the fakes, for the stdio and HTTP end-to-end tests: `python -m tests.mcp_stdio_server [--http …]`.
 
 The modem, xAI and the call worker are replaced the same way as in test_mcp.py, so nothing here can
 reach real hardware or the network. All TELAIUS_* paths come from the test's environment.

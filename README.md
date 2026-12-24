@@ -139,8 +139,8 @@ Calls go to `calls/`, and test audio (`calltest`, `--no-call`) goes to `recordin
 
 ## MCP
 
-`telaius-mcp` is an MCP server over stdio for AI agents, built on the same core, policy and modem
-lock as the CLI. It needs the `mcp` extra (`pip install -e '.[mcp]'`, official MCP Python SDK
+`telaius-mcp` is an MCP server for AI agents, over stdio or [Streamable HTTP](#over-http), built on
+the same core, policy and modem lock as the CLI. It needs the `mcp` extra (`pip install -e '.[mcp]'`, official MCP Python SDK
 2.4.1 or newer 2.x). Tested with SDK 2.4.1, which negotiates MCP protocol `2026-07-28` with the SDK's
 own client.
 Add it to Claude Code:
@@ -162,6 +162,82 @@ are not in the repository's `.env` / `telaius.toml`:
   }
 }
 ```
+
+### Over HTTP
+
+`telaius-mcp --http` serves MCP Streamable HTTP at `http://<host>:<port>/mcp` instead of stdio, so
+an agent on another machine or outside a container can use it. It listens on `127.0.0.1:8787` by
+default; `--host` / `--port` or `TELAIUS_MCP_HOST` / `TELAIUS_MCP_PORT` change that. Plain stdio
+stays the default.
+
+Every request needs `Authorization: Bearer <token>`; without it (or with another token) the answer
+is `401` and the request never reaches the tools. The token is `TELAIUS_MCP_TOKEN` from the
+environment or the gitignored `.env`, at least 32 printable characters without spaces. Without one
+`telaius-mcp --http` exits with code 1 and does not listen. The token is never logged; refused
+requests are logged with the client address only.
+
+```bash
+echo "TELAIUS_MCP_TOKEN=$(openssl rand -hex 32)" >> .env
+.venv/bin/telaius-mcp --http                     # http://127.0.0.1:8787/mcp
+claude mcp add --transport http telaius http://127.0.0.1:8787/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+Other clients:
+
+```json
+{
+  "mcpServers": {
+    "telaius": {
+      "type": "http",
+      "url": "http://127.0.0.1:8787/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+The HTTP transport has no TLS. Bound to loopback, the SDK also checks the `Host` and `Origin`
+headers against DNS rebinding; bound to any other address (as in Docker) only the token protects
+it, so keep the port on a trusted network.
+
+### Docker
+
+The `Dockerfile` runs `telaius-mcp --http` in a container, with the modem passed through from the
+host; `docker-compose.example.yml` is a ready configuration. The host still needs the udev rule
+from [Linux device setup](#linux-device-setup) (ModemManager off the modem, `dialout` access to
+`cdc-wdm`). The container needs:
+
+- the devices: the `ttyUSB` nodes of SimTech USB interfaces 2 (AT, SMS) and 4 (call audio, also
+  the 16 kHz relay) and `/dev/cdc-wdm0` (QMI). `ls -l /dev/serial/by-id/` shows which `ttyUSB` is
+  which; `/dev/serial/by-id` itself is mounted read-only, because Telaius opens the stable links.
+  The container user is in `dialout` (gid 20, as on Debian and Raspberry Pi OS hosts). After the
+  modem is replugged, restart the container.
+- `/config`, mounted read-only: `telaius.toml` (policy, contacts) and `.env` (`XAI_API_KEY`,
+  `TELAIUS_MCP_TOKEN`). The server cannot change them; nothing secret is in the image
+  (`.dockerignore` keeps `.env`, `telaius.toml`, `calls/` and `messages/` out).
+- two volumes: `/data/calls` (call records) and `/data/messages` (the SMS journal behind the daily
+  SMS limit).
+
+```bash
+mkdir config && cp telaius.example.toml config/telaius.toml   # edit the policy and contacts
+printf 'XAI_API_KEY=...\nTELAIUS_MCP_TOKEN=%s\n' "$(openssl rand -hex 32)" > config/.env
+cp docker-compose.example.yml docker-compose.yml               # check the ttyUSB numbers
+docker compose up -d --build
+docker compose logs -f
+```
+
+The modem lock lives inside the container (`/tmp/telaius`), so the host's `telaius` and
+`telaius-mcp` do not see it: while the container runs, use the modem only through it.
+
+The example publishes the port on `127.0.0.1` only. Inside the container the server listens on
+`0.0.0.0:8787`; `init: true` reaps the detached call workers. Call records are read from the
+volume, for example `docker compose exec telaius telaius calls list`. The relay itself is
+installed on the module from the host (`telaius relay install`, which needs `adb`); the image has
+no `adb`, so `relay.available` in `get_modem_status` reads `false` even when the relay runs. Calls
+still use it: relay audio travels over interface 4, and `audio auto` tries it first.
+
+### Tools
 
 | tool | input | output |
 |---|---|---|
@@ -303,7 +379,10 @@ stdio: the SDK's stdio client starts `python -m tests.mcp_stdio_server` (the rea
 `main()` with the fake modem, fake xAI and the call worker in a thread, every `TELAIUS_*` path in a
 temporary directory) and runs `list_tools`, `make_call` with `result_schema`, `get_call_status`,
 `get_call_result`, `end_call`, `send_sms` and `list_sms`; a second stdio test runs `make_call` as a
-task in one server process and reads the finished task back from a new one. Messages of the Tasks
+task in one server process and reads the finished task back from a new one. `tests/test_mcp_http.py`
+starts the same server with `--http` and runs a call and SMS through the SDK's Streamable HTTP
+client with the token, checks that requests without it or with another one get `401`, that the
+server does not start without a token, and that the token never appears in its log. Messages of the Tasks
 extension are validated against the official ext-tasks `2026-07-28` JSON Schema, a copy of which
 is in `tests/fixtures/` (its source commit and SHA-256 are in `tests/tasks_client.py`). Both need
 the `mcp` extra; without it they are skipped. The end-to-end test alone:

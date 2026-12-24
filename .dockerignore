@@ -1,0 +1,20 @@
+# Secrets and the owner's config are mounted at run time, never baked into the image
+.env
+.env.*
+!.env.example
+telaius.toml
+private/
+calls/
+recordings/
+messages/
+.mcp.json
+.claude/
+.git/
+.venv/
+**/__pycache__/
+*.egg-info/
+cad/
+assets/
+docs/
+*.wav
+*.aiff
