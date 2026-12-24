@@ -7,7 +7,8 @@ device for the local user; `public` is the same reason without it, for what an M
 import errno
 
 # What an MCP client sees, in tool errors and in a call's status.json: `<code>: <reason>`.
-CODES = ("invalid_input", "policy_denied", "modem_busy", "modem_not_ready", "call_not_found", "internal_error")
+CODES = ("invalid_input", "policy_denied", "modem_busy", "modem_not_ready", "call_not_found", "contact_not_found",
+         "internal_error")
 
 
 class TelaiusError(Exception):
@@ -51,6 +52,10 @@ class XaiError(TelaiusError):
 
 class CallNotFound(TelaiusError):
     code = "call_not_found"
+
+
+class ContactNotFound(TelaiusError):
+    code = "contact_not_found"
 
 
 RENAMED = {ConfigError.code: "invalid_input", ModemNotFound.code: "modem_not_ready"}

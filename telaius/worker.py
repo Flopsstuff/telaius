@@ -40,7 +40,7 @@ def start_call(spec, out_root, policy=None):
     directory = call_dir(spec.callee, spec.number, out_root)
     directory.mkdir(parents=True, exist_ok=True)
     write_spec(directory, spec)
-    write_status(directory, {"call_id": directory.name, "state": "created", "pid": None, "elapsed": 0,
+    write_status(directory, {"call_id": directory.name, "contact": spec.contact, "state": "created", "pid": None, "elapsed": 0,
                              "started_at": stamp(), "answered_at": None, "ended_at": None,
                              "final_status": None, "end_reason": None, "error": None})
     try:
