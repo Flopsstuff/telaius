@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from mcp._method import Method
+from mcp import Method
 from mcp.server.extension import Extension
 from mcp.server.mcpserver import require_client_extension
 from mcp.shared.exceptions import MCPError
