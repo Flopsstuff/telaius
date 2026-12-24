@@ -63,8 +63,9 @@ class ResultSchemaTests(unittest.TestCase):
         self.assertIn("Never share the address", spec.instructions())
 
 
-@unittest.skipIf(Client is None, "the mcp extra is not installed")
-class McpServerTests(unittest.TestCase):
+class McpTestCase(unittest.TestCase):
+    """The server on the fakes, with call workers in threads; no tests of its own."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -144,6 +145,10 @@ class McpServerTests(unittest.TestCase):
             if status["state"] in ("ended", "failed"):
                 return status
         self.fail("the call did not end")
+
+
+@unittest.skipIf(Client is None, "the mcp extra is not installed")
+class McpServerTests(McpTestCase):
 
     def test_all_eight_tools_are_listed(self):
         async def go():

@@ -14,6 +14,8 @@ Tool failures are MCP tool errors (isError) whose text is `<code>: <reason>`, wi
 - internal_error: anything else (the worker did not start, a crash); details only in the log
 
 Reasons never carry file system paths; the full error goes to the stderr log.
+
+A client that declares the MCP Tasks extension gets make_call as a task; see telaius.mcp_tasks.
 """
 import asyncio
 import contextlib
@@ -42,6 +44,8 @@ try:
 except ImportError as error:  # the SDK is the optional extra telaius[mcp]
     raise SystemExit(f"telaius-mcp needs the MCP SDK: pip install 'telaius[mcp]' ({error})") from error
 
+from telaius.mcp_tasks import Tasks  # imports the SDK, so only after the check above
+
 TERMINAL = ("ended", "failed")
 POLL = 0.25  # seconds between status.json reads while get_call_status waits
 
@@ -57,6 +61,8 @@ Telaius places real phone calls and sends real SMS through a mobile modem.
   always introduces itself as an AI assistant; do not ask it to pretend otherwise.
 - Pass result_schema to get the answers as structured `data`; whatever the bot could not find out
   is listed in `unresolved` instead of being guessed.
+- If your client supports the MCP Tasks extension, make_call returns a task instead; poll it
+  with tasks/get until it is completed, and cancel it with tasks/cancel.
 - Destinations are limited by the owner's allowlist and quiet hours; one modem serves one call
   or SMS at a time (modem_busy).
 """
@@ -92,7 +98,8 @@ class TelaiusServer(MCPServer):
             return _failure(text)
 
 
-server = TelaiusServer("telaius", instructions=INSTRUCTIONS)
+server = TelaiusServer("telaius", instructions=INSTRUCTIONS,
+                        extensions=[Tasks(lambda: _calls_dir(), lambda *args: _call_result(*args))])
 
 Language = Literal[tuple(LANGS)]
 

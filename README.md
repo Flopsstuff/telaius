@@ -221,6 +221,37 @@ what it heard and to answer `null` plus an `unresolved` item rather than guess. 
 The same schema works from the CLI: `telaius call NUMBER --task "…" --result-schema schema.json`;
 `result.json` then has `data` and `unresolved` as well.
 
+### Tasks (`io.modelcontextprotocol/tasks`)
+
+The server implements the official MCP [Tasks extension](https://github.com/modelcontextprotocol/ext-tasks)
+for `make_call`. Verified versions: MCP protocol `2026-07-28`, ext-tasks schema `2026-07-28`
+(Stable), MCP Python SDK 2.4.1. The server advertises the extension in `server/discover`
+(`capabilities.extensions["io.modelcontextprotocol/tasks"] = {}`).
+
+To use it, the client declares the extension in the capabilities of its `tools/call` request
+(`_meta["io.modelcontextprotocol/clientCapabilities"].extensions["io.modelcontextprotocol/tasks"] = {}`;
+with the Python SDK, pass a `ClientExtension` with that identifier and a `ResultClaim` for
+`resultType: "task"` to `Client(extensions=[...])`). Then:
+
+- `make_call` returns a task handle (`resultType: "task"`, `taskId`, `status: "working"`, `ttlMs`,
+  `pollIntervalMs`) instead of `{call_id, status}`. The `taskId` is `<call_id>.<random token>`.
+- `tasks/get` returns the task: `working` while the call runs; `completed` with `result`, a
+  `CallToolResult` whose `structuredContent` is the `get_call_result` payload (`data`,
+  `unresolved`, …); `cancelled` after a cancel took effect. A call that failed (for example the
+  worker died) is `completed` with `isError: true` and a `<code>: <reason>` text, as the spec
+  requires for tool-level errors.
+- `tasks/cancel` ends the call the same way as `end_call`; the task then reads `cancelled`.
+- `tasks/update` is acknowledged; a call never asks the client for input.
+
+The task state is the call's own `status.json` and `result.json`, plus `task.json` in the call
+directory, so a task survives a restart of `telaius-mcp` and a reconnect of the client. A task
+lives 24 hours (`ttlMs`): after that `tasks/get` answers `-32602` `Task has expired`, and a call
+still not over by then is reported `failed` with a `-32603` error. An unknown or forged `taskId`
+is `-32602` `Task not found`; a client that did not declare the extension gets `-32021` for
+`tasks/*`. Without the extension, and for every other tool, nothing changes. Refused calls
+(`policy_denied`, `modem_busy`, `invalid_input`) are the usual synchronous tool errors and create
+no task.
+
 ## Tests
 
 ```bash
@@ -234,8 +265,11 @@ The MCP server is tested through an in-process MCP client on the same fakes, and
 stdio: the SDK's stdio client starts `python -m tests.mcp_stdio_server` (the real `telaius-mcp`
 `main()` with the fake modem, fake xAI and the call worker in a thread, every `TELAIUS_*` path in a
 temporary directory) and runs `list_tools`, `make_call` with `result_schema`, `get_call_status`,
-`get_call_result`, `end_call`, `send_sms` and `list_sms`. Both need the `mcp` extra; without it
-they are skipped. The end-to-end test alone:
+`get_call_result`, `end_call`, `send_sms` and `list_sms`; a second stdio test runs `make_call` as a
+task in one server process and reads the finished task back from a new one. Messages of the Tasks
+extension are validated against the official ext-tasks `2026-07-28` JSON Schema, a copy of which
+is in `tests/fixtures/` (its source commit and SHA-256 are in `tests/tasks_client.py`). Both need
+the `mcp` extra; without it they are skipped. The end-to-end test alone:
 
 ```bash
 .venv/bin/python -m unittest tests.test_mcp_stdio -v
