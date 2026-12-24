@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo
 
 from telaius.errors import ConfigError, PolicyDenied
 
+ALLOW = ("contacts", "any", "none")
+
 
 def normalize_number(number):
     value = re.sub(r"[\s-]", "", number or "")
@@ -40,10 +42,11 @@ def from_config(config=None, calls_dir=None, environ=None):
     """Build policy with environment values overriding TOML policy values."""
     cfg = dict((config or {}).get("policy", {}))
     env = os.environ if environ is None else environ
-    if env.get("TELAIUS_ALLOWLIST"):
-        cfg["allowlist"] = [item.strip() for item in env["TELAIUS_ALLOWLIST"].split(",")]
-    if env.get("TELAIUS_ALLOW_ANY"):
-        cfg["allow_any"] = env["TELAIUS_ALLOW_ANY"].lower() in ("1", "true", "yes")
+    for old in ("TELAIUS_ALLOWLIST", "TELAIUS_ALLOW_ANY"):
+        if env.get(old):
+            raise ConfigError(f"{old} is gone; use TELAIUS_ALLOW = {' | '.join(ALLOW)}")
+    if env.get("TELAIUS_ALLOW"):
+        cfg["allow"] = env["TELAIUS_ALLOW"]
     for key in ("max_seconds", "calls_per_day", "sms_per_day", "timezone"):
         env_name = f"TELAIUS_POLICY_{key.upper()}"
         if env.get(env_name):
@@ -54,14 +57,23 @@ def from_config(config=None, calls_dir=None, environ=None):
     if env.get("TELAIUS_POLICY_QUIET_END"):
         quiet["end"] = env["TELAIUS_POLICY_QUIET_END"]
     cfg["quiet_hours"] = quiet
-    return Policy(cfg, calls_dir)
+    policy = Policy(cfg, calls_dir)
+    if policy.allow == "contacts":
+        from telaius.contacts import from_config as contact_book  # contacts imports normalize_number
+        policy.contacts = {c.number for c in contact_book(config).contacts}
+    return policy
 
 
 class Policy:
-    def __init__(self, config=None, calls_dir=None):
+    def __init__(self, config=None, calls_dir=None, contacts=()):
         cfg = config or {}
-        self.allow_any = bool(cfg.get("allow_any", False))
-        self.allowlist = {normalize_number(n) for n in cfg.get("allowlist", [])}
+        for old in ("allow_any", "allowlist"):
+            if old in cfg:
+                raise ConfigError(f"policy.{old} is gone; use policy.allow = {' | '.join(ALLOW)}")
+        self.allow = cfg.get("allow", "contacts")
+        if self.allow not in ALLOW:
+            raise ConfigError(f"policy.allow must be one of {', '.join(ALLOW)}")
+        self.contacts = set(contacts)  # numbers in the contact book, used by allow = "contacts"
         self.max_seconds = int(cfg.get("max_seconds", 300))
         self.calls_per_day = int(cfg.get("calls_per_day", 20))
         self.sms_per_day = int(cfg.get("sms_per_day", 20))
@@ -71,10 +83,17 @@ class Policy:
         self.quiet_end = quiet.get("end", "09:00")
         self.calls_dir = Path(calls_dir or "calls")
 
+    def allows(self, number):
+        return self.allow == "any" or (self.allow == "contacts" and number in self.contacts)
+
+    def _check_destination(self, number):
+        if not self.allows(number):
+            raise PolicyDenied("calls and SMS are turned off (policy.allow = none)" if self.allow == "none"
+                               else "the number is not in the contact book (policy.allow = contacts)")
+
     def check_call(self, number, max_seconds, now=None):
         number = normalize_number(number)
-        if not self.allow_any and number not in self.allowlist:
-            raise PolicyDenied("destination is not in the configured allowlist")
+        self._check_destination(number)
         now = now or dt.datetime.now(ZoneInfo(self.timezone))
         if in_quiet_hours(now, self.quiet_start, self.quiet_end):
             raise PolicyDenied(f"calls are disabled during quiet hours {self.quiet_start}-{self.quiet_end}")
@@ -89,8 +108,7 @@ class Policy:
 
     def check_sms(self, number, messages_dir, now=None):
         number = normalize_number(number)
-        if not self.allow_any and number not in self.allowlist:
-            raise PolicyDenied("destination is not in the configured allowlist")
+        self._check_destination(number)
         now = now or dt.datetime.now(ZoneInfo(self.timezone))
         journal = Path(messages_dir) / "sms.jsonl"
         sent = 0

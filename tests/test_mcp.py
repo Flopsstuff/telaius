@@ -75,11 +75,14 @@ class McpTestCase(unittest.TestCase):
                                                "TELAIUS_ENV_FILE": str(self.tmp / ".env"),
                                                "TELAIUS_CALLS_DIR": str(self.tmp / "calls"),
                                                "TELAIUS_MESSAGES_DIR": str(self.tmp / "messages"),
-                                               "TELAIUS_ALLOWLIST": NUMBER,
+                                               "TELAIUS_ALLOW": "contacts",
+                                               "TELAIUS_CONTACTS_FILE": str(self.tmp / "contacts.toml"),
                                                "TELAIUS_POLICY_QUIET_START": "00:00",
                                                "TELAIUS_POLICY_QUIET_END": "00:00"})
         patcher.start()
         self.addCleanup(patcher.stop)
+        (self.tmp / "contacts.toml").write_text(
+            f'[[contacts]]\nid = "tester"\nname = "Tester"\nnumber = "{NUMBER}"\n')
         for name, value in (("GREETING_WAIT", 0.05), ("RELAY_AUDIO_WAIT", 0.5),
                             ("ANSWER_WAIT", 1.0), ("POLL", 0.05)):
             patcher = mock.patch(f"telaius.session.{name}", value)
@@ -198,7 +201,7 @@ class McpServerTests(McpTestCase):
         self.assertEqual(self.value(self.call("get_call_result", {"call_id": call_id}))["end_reason"],
                          "cancelled: end_call")
 
-    def test_a_number_off_the_allowlist_is_policy_denied(self):
+    def test_a_number_outside_the_contact_book_is_policy_denied(self):
         text = self.error(self.call("make_call", {"phone_number": "+48111111111", "task": "x", "language": "pl"}))
         self.assertTrue(text.startswith("policy_denied: "), text)
         self.assertFalse((self.tmp / "calls").exists() and any((self.tmp / "calls").iterdir()))

@@ -13,7 +13,7 @@ services:
       - /dev/cdc-wdm0                # QMI
     volumes:
       - /dev/serial/by-id:/dev/serial/by-id:ro   # the stable links Telaius looks for
-      - ./config:/config:ro          # telaius.toml (policy, contacts) and .env (XAI_API_KEY, TELAIUS_MCP_TOKEN)
+      - ./config:/config:ro          # telaius.toml (policy), contacts.toml and .env (XAI_API_KEY, TELAIUS_MCP_TOKEN)
       - calls:/data/calls
       - messages:/data/messages
     ports:

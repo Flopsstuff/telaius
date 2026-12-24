@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from telaius import cli
 from telaius.config import REPO_ROOT, calls_path, load_config, setting
-from telaius.errors import PolicyDenied
+from telaius.errors import ConfigError, PolicyDenied
 from telaius.policy import Policy, from_config, in_quiet_hours, normalize_number
 from telaius.status import _identity
 
@@ -35,9 +35,40 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(in_quiet_hours(now, "00:00", "00:00"))
 
     def test_duration_is_clipped_to_hard_policy_limit(self):
-        number, seconds, clipped = Policy({"allow_any": True}).check_call(
+        number, seconds, clipped = Policy({"allow": "any"}).check_call(
             "000000000", 600, dt.datetime(2026, 11, 15, 12, tzinfo=ZoneInfo("Europe/Warsaw")))
         self.assertEqual((number, seconds, clipped), ("+48000000000", 300, True))
+
+
+class AllowTests(unittest.TestCase):
+    NOW = dt.datetime(2026, 11, 15, 12, tzinfo=ZoneInfo("Europe/Warsaw"))
+
+    def allowed(self, **policy):
+        try:
+            Policy(policy, contacts={"+48000000000"}).check_call("000000000", 60, self.NOW)
+            return True
+        except PolicyDenied:
+            return False
+
+    def test_contacts_is_the_default_and_lets_only_the_book_through(self):
+        self.assertTrue(self.allowed())
+        self.assertTrue(self.allowed(allow="contacts"))
+        with self.assertRaises(PolicyDenied):
+            Policy({}, contacts={"+48000000000"}).check_call("111111111", 60, self.NOW)
+
+    def test_any_lets_every_number_through_and_none_not_even_contacts(self):
+        Policy({"allow": "any"}).check_call("111111111", 60, self.NOW)
+        self.assertFalse(self.allowed(allow="none"))
+        with self.assertRaises(PolicyDenied):
+            Policy({"allow": "none"}, contacts={"+48000000000"}).check_sms("000000000", "nowhere", self.NOW)
+
+    def test_unknown_values_and_the_old_settings_are_config_errors(self):
+        for bad in ({"allow": "all"}, {"allow": True}, {"allow_any": True}, {"allowlist": []}):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                Policy(bad)
+        for env in ({"TELAIUS_ALLOW_ANY": "true"}, {"TELAIUS_ALLOWLIST": "+48000000000"}):
+            with self.subTest(env=env), self.assertRaises(ConfigError):
+                from_config({}, environ=env)
 
 
 class ConfigTests(unittest.TestCase):
@@ -49,10 +80,10 @@ class ConfigTests(unittest.TestCase):
                 config = load_config()
                 self.assertEqual(setting("voice", config=config), "eve")
 
-    def test_policy_allowlist_can_come_from_environment(self):
+    def test_policy_allow_can_come_from_environment(self):
         args = cli.parser().parse_args(["call", "000000000"])
         with tempfile.TemporaryDirectory() as tmp, \
-             mock.patch.dict(os.environ, {"TELAIUS_ALLOWLIST": "+48000000000"}, clear=False):
+             mock.patch.dict(os.environ, {"TELAIUS_ALLOW": "any"}, clear=False):
             spec = cli._config_spec(args, {})
             policy = from_config({}, Path(tmp))
             spec, _ = policy.apply_call(
@@ -61,7 +92,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_call_default_and_policy_ceiling_use_different_environment_names(self):
         args = cli.parser().parse_args(["call", "000000000"])
-        env = {"TELAIUS_MAX_SECONDS": "900", "TELAIUS_ALLOW_ANY": "true",
+        env = {"TELAIUS_MAX_SECONDS": "900", "TELAIUS_ALLOW": "any",
                "TELAIUS_POLICY_QUIET_START": "00:00", "TELAIUS_POLICY_QUIET_END": "00:00"}
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=False):
             spec = cli._config_spec(args, {})

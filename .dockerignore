@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 telaius.toml
+contacts.toml
 private/
 calls/
 recordings/

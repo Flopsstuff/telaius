@@ -125,6 +125,8 @@ class McpHttpTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+        (self.tmp / "contacts.toml").write_text(
+            f'[[contacts]]\nid = "tester"\nname = "Tester"\nnumber = "{NUMBER}"\n')
         self.port = _free_port()
         self.url = f"http://127.0.0.1:{self.port}/mcp"
         self.env = {"PATH": os.environ.get("PATH", ""),
@@ -134,7 +136,7 @@ class McpHttpTests(unittest.TestCase):
                     "TELAIUS_ENV_FILE": str(self.tmp / ".env"),
                     "TELAIUS_CALLS_DIR": str(self.tmp / "calls"),
                     "TELAIUS_MESSAGES_DIR": str(self.tmp / "messages"),
-                    "TELAIUS_ALLOWLIST": NUMBER,
+                    "TELAIUS_ALLOW": "contacts",
                     "TELAIUS_POLICY_QUIET_START": "00:00",
                     "TELAIUS_POLICY_QUIET_END": "00:00",
                     "XAI_API_KEY": "",

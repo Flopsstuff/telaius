@@ -1,0 +1,13 @@
+# Copy to contacts.toml, next to telaius.toml.
+# The contact book: lets an agent call or text a person by id, name or alias ("call me").
+# With [policy] allow = "contacts" in telaius.toml, these are the only numbers that may be
+# called or texted, so adding someone here also allows calling them.
+# Ids, names and aliases must not repeat across contacts (compared case-insensitively).
+# Keep the details about a person in the agents' own memory; `context` is only the short
+# default the bot gets when the caller passes no context of its own.
+[[contacts]]
+id = "owner"
+name = "Owner"
+aliases = ["me", "я", "владелец"]
+number = "+48000000000"
+context = "The owner of this phone. Speak informally."
