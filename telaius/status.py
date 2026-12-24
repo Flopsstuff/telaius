@@ -21,11 +21,13 @@ def _value(reply, prefix):
 
 
 def _identity(reply):
-    # Pending URCs such as +CMTI arrive interleaved with the ATI reply.
-    values = [line.strip() for line in reply.splitlines()
-              if line.strip() and line.strip() != "OK" and not line.strip().startswith(("IMEI:", "+"))]
-    return {"manufacturer": values[0].removeprefix("Manufacturer: ") if values else None,
-            "model": values[1].removeprefix("Model: ") if len(values) > 1 else None}
+    # The modem may echo "ATI" and interleave URCs such as +CMTI, so match fields by prefix.
+    fields = {}
+    for line in reply.splitlines():
+        key, sep, value = line.strip().partition(": ")
+        if sep:
+            fields.setdefault(key, value.strip())
+    return {"manufacturer": fields.get("Manufacturer"), "model": fields.get("Model")}
 
 
 def modem_status():
