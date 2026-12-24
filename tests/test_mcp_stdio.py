@@ -34,7 +34,7 @@ class McpStdioTests(unittest.TestCase):
                     "TELAIUS_ENV_FILE": str(self.tmp / ".env"),
                     "TELAIUS_CALLS_DIR": str(self.tmp / "calls"),
                     "TELAIUS_MESSAGES_DIR": str(self.tmp / "messages"),
-                    "TELAIUS_ALLOWLIST": NUMBER,
+                    "TELAIUS_ALLOW": "any",
                     "TELAIUS_POLICY_QUIET_START": "00:00",
                     "TELAIUS_POLICY_QUIET_END": "00:00",
                     "XAI_API_KEY": "",

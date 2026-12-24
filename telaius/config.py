@@ -41,7 +41,11 @@ def config_file():
 
 
 def load_config():
-    path = config_file()
+    return read_toml(config_file())
+
+
+def read_toml(path):
+    """The TOML file as a dict, empty when there is no such file."""
     if not path.exists():
         return {}
     try:
@@ -63,6 +67,12 @@ def setting(name, default=None, config=None):
 def calls_path(config=None):
     path = Path(setting("calls_dir", "calls", config if config is not None else load_config()))
     return path if path.is_absolute() else REPO_ROOT / path
+
+
+def contacts_path(config=None):
+    """The contact book; a relative path is next to the config file."""
+    return config_file().parent / setting("contacts_file", "contacts.toml",
+                                          config if config is not None else load_config())
 
 
 def messages_path(config=None):

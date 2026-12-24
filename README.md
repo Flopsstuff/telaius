@@ -85,20 +85,19 @@ Copy `telaius.example.toml` to the gitignored `telaius.toml`, or select a path w
 `TELAIUS_CONFIG`. Secrets stay in `.env`; `TELAIUS_ENV_FILE` selects that file. Command flags
 override `TELAIUS_*` environment values, which override TOML and built-in defaults.
 
-Outbound calls are denied unless the normalized destination is in `policy.allowlist`, or
-`policy.allow_any = true` is explicit. Policy also enforces the daily call limit, timezone-aware
-quiet hours, and a hard duration ceiling. Numbers may be E.164, start with `00`, or contain nine
-Polish digits; spaces and hyphens are ignored.
+`policy.allow` says who may be called and texted: `"contacts"` (the default) only the numbers in
+the contact book, `"any"` every number, `"none"` nobody. Policy also enforces the daily call
+limit, timezone-aware quiet hours, and a hard duration ceiling. Numbers may be E.164, start with
+`00`, or contain nine Polish digits; spaces and hyphens are ignored.
 
-Environment overrides for policy: `TELAIUS_ALLOWLIST` (comma-separated numbers),
-`TELAIUS_ALLOW_ANY`, `TELAIUS_POLICY_MAX_SECONDS`, `TELAIUS_POLICY_CALLS_PER_DAY`,
+Environment overrides for policy: `TELAIUS_ALLOW`, `TELAIUS_POLICY_MAX_SECONDS`, `TELAIUS_POLICY_CALLS_PER_DAY`,
 `TELAIUS_POLICY_SMS_PER_DAY`, `TELAIUS_POLICY_TIMEZONE`, `TELAIUS_POLICY_QUIET_START` and
 `TELAIUS_POLICY_QUIET_END`. `TELAIUS_MAX_SECONDS` only sets the default call length; the policy
 ceiling still clips it. A relative `calls_dir` is resolved from the repository root.
 
 ### SMS
 
-SMS uses PDU mode and the same modem lock and outbound allowlist as calls. GSM-7 is used
+SMS uses PDU mode and the same modem lock and `policy.allow` as calls. GSM-7 is used
 when possible, including the extension characters `{ } [ ] ~ \\ ^ | €`; all other text
 uses UCS2. Long messages are split with 160/153 GSM-7 or 70/67 UCS2 limits and reassembled
 from concatenation headers when listed.
@@ -192,7 +191,7 @@ the code first (the server drops the SDK's usual `Error executing tool …` pref
 | code | when |
 |---|---|
 | `invalid_input` | arguments that fail the tool's schema (wrong type or value, missing field, unknown tool), both or neither of `contact` and `phone_number`, an invalid `result_schema`, an invalid contact book, a `call_id` that is not the name of one call directory (`..`, `.`, empty, with `/` or `\`), an unreadable config |
-| `policy_denied` | the number is not on the allowlist, quiet hours, or another policy limit |
+| `policy_denied` | `policy.allow` does not let the number through, quiet hours, or another policy limit |
 | `modem_busy` | another call, SMS or modem tool holds the modem |
 | `modem_not_ready` | no modem, no SIM or network, or an I/O error talking to it (only the errno name, e.g. `EACCES`, is returned) |
 | `call_not_found` | no call with this `call_id` |
@@ -226,7 +225,8 @@ The same schema works from the CLI: `telaius call NUMBER --task "…" --result-s
 ### Contacts
 
 The contact book lets an agent say "call me" instead of a number. It is the `[[contacts]]` array
-in `telaius.toml` (gitignored; see `telaius.example.toml`):
+in `contacts.toml` next to `telaius.toml` (gitignored; see `contacts.example.toml`; `contacts_file`
+or `TELAIUS_CONTACTS_FILE` selects another path):
 
 ```toml
 [[contacts]]
@@ -246,11 +246,9 @@ as that contact too. The contact id goes into the call's `spec.json`, `status.js
 returns only the calls to that contact; an id that is no longer in the book still finds its old
 calls.
 
-The book only names numbers; it does not allow them. Calls and SMS to a contact go through the
-same policy as any number: if the number is not on `[policy] allowlist` (and `allow_any` is off),
-it is `policy_denied`, and quiet hours and daily limits apply as usual. `list_contacts` shows
-this as `allowed`. So adding someone to the book does not let an agent call them; that stays a
-separate decision on the allowlist.
+With `[policy] allow = "contacts"` the book is also the list of who may be called and texted, so
+adding someone to it lets agents call them. Any other number is `policy_denied`; quiet hours and
+daily limits apply to contacts as usual. `list_contacts` shows the outcome of `allow` as `allowed`.
 
 Ids are 1–64 characters of `a-z`, `0-9`, `_` and `-`. Ids, names and aliases are one namespace,
 compared without case and extra spaces: a key that two contacts share is a config error

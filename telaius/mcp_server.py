@@ -7,7 +7,7 @@ ones the CLI uses. stdout carries only the MCP protocol; logs go to stderr.
 Tool failures are MCP tool errors (isError) whose text is `<code>: <reason>`, with one of CODES:
 
 - invalid_input: an argument fails the tool's schema, a bad result_schema or call_id, a config error
-- policy_denied: the number is off the allowlist, quiet hours, or a policy limit
+- policy_denied: the policy does not allow the number, quiet hours, or a policy limit
 - modem_busy: another call, SMS or modem tool holds the modem
 - modem_not_ready: no modem, no SIM or network, or an I/O error talking to it
 - call_not_found: no call with this call_id
@@ -68,8 +68,8 @@ Telaius places real phone calls and sends real SMS through a mobile modem.
 - Name the person with `contact` (an id, name or alias from list_contacts, e.g. "me" for the
   owner when the book has that alias) instead of a phone_number; Telaius fills in the number and
   the contact's default context. Each contact's `allowed` says whether the policy lets you call it.
-- Destinations are limited by the owner's allowlist and quiet hours; one modem serves one call
-  or SMS at a time (modem_busy).
+- Destinations are limited by the owner's policy (by default only contacts) and quiet hours; one
+  modem serves one call or SMS at a time (modem_busy).
 """
 
 
@@ -186,11 +186,11 @@ async def list_contacts(
     query: Annotated[str | None, Field(description="Part of an id, name or alias, any case; omit for all")] = None,
 ) -> dict:
     """The owner's contact book: id, name, aliases, number, default context, and `allowed`, whether
-    the owner's policy lets Telaius call or text this contact (off the allowlist it is refused)."""
+    the owner's policy lets Telaius call or text this contact."""
     with _tool_errors():
         cfg = load_config()
         policy = from_config(cfg, calls_path(cfg))
-        return {"contacts": [{**c.to_dict(), "allowed": policy.allow_any or c.number in policy.allowlist}
+        return {"contacts": [{**c.to_dict(), "allowed": policy.allows(c.number)}
                              for c in contact_book(cfg).search(query)]}
 
 
@@ -200,8 +200,8 @@ async def make_call(
     language: Annotated[Language, Field(description="Language of the call")],
     contact: Contact = None,
     phone_number: Annotated[str | None, Field(description=(
-        "E.164 number, e.g. +48123456789, when the person is not in the contact book; must be on the "
-        "owner's allowlist. Pass this or contact"))] = None,
+        "E.164 number, e.g. +48123456789, when the person is not in the contact book; the "
+        "owner's policy may allow only contacts. Pass this or contact"))] = None,
     callee: Annotated[str | None, Field(description=(
         "Who is called, e.g. 'Anna, Flop's colleague'; default the contact's name"))] = None,
     context: Annotated[str | None, Field(description=(
@@ -335,8 +335,8 @@ async def send_sms(
     text: Annotated[str, Field(min_length=1, description="Message text; Cyrillic, Polish and long texts are fine")],
     contact: Contact = None,
     phone_number: Annotated[str | None, Field(description=(
-        "E.164 number when the person is not in the contact book; must be on the owner's allowlist. "
-        "Pass this or contact"))] = None,
+        "E.164 number when the person is not in the contact book; the owner's policy may "
+        "allow only contacts. Pass this or contact"))] = None,
 ) -> dict:
     """Send an SMS and return {ok, parts, message_refs}. Long or non-Latin texts go as several parts."""
     with _tool_errors():

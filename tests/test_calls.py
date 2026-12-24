@@ -48,7 +48,7 @@ class TmpRootTests(unittest.TestCase):
         self.root = self.tmp / "calls"
         self.root.mkdir()
         patcher = mock.patch.dict(os.environ, {"TELAIUS_RUNTIME_DIR": str(self.tmp / "run"),
-                                               "TELAIUS_ALLOW_ANY": "true",
+                                               "TELAIUS_ALLOW": "any",
                                                "TELAIUS_POLICY_QUIET_START": "00:00",
                                                "TELAIUS_POLICY_QUIET_END": "00:00"})
         patcher.start()
@@ -294,7 +294,7 @@ class WorkerTests(TmpRootTests):
         self.assertEqual(list(self.root.iterdir()), [], "no call was created")
 
     def test_start_call_enforces_policy_outside_the_cli(self):
-        with mock.patch.dict(os.environ, {"TELAIUS_ALLOW_ANY": "", "TELAIUS_ALLOWLIST": ""}):
+        with mock.patch.dict(os.environ, {"TELAIUS_ALLOW": "none"}):
             with self.assertRaises(PolicyDenied):
                 worker.start_call(self.spec(), self.root)
         self.assertEqual(list(self.root.iterdir()), [])

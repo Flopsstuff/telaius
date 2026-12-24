@@ -1,8 +1,8 @@
-"""The contact book: `[[contacts]]` in telaius.toml, so an agent can say "call me" by name.
+"""The contact book: `[[contacts]]` in contacts.toml, so an agent can say "call me" by name.
 
 A contact maps a stable id, a name and aliases to one number, plus a default context for the bot.
-It only names a number; whether that number may be called or texted is still decided by the
-policy (allowlist, quiet hours, limits). A contact off the allowlist resolves, then is refused.
+Whether it may be called or texted is decided by the policy: `allow` ("contacts", "any" or
+"none"), quiet hours and limits.
 
 Ids, names and aliases are one namespace, compared case-insensitively: a key that would point at
 two contacts is a config error, so a lookup never has to guess.
@@ -10,6 +10,7 @@ two contacts is a config error, so a lookup never has to guess.
 import dataclasses
 import re
 
+from telaius.config import contacts_path, load_config, read_toml
 from telaius.errors import ConfigError, ContactNotFound
 from telaius.policy import normalize_number
 
@@ -93,7 +94,10 @@ class ContactBook:
 
 
 def from_config(config=None):
-    entries = (config or {}).get("contacts", [])
+    config = load_config() if config is None else config
+    if "contacts" in config:
+        raise ConfigError("[[contacts]] belongs in contacts.toml, not in telaius.toml")
+    entries = read_toml(contacts_path(config)).get("contacts", [])
     if not isinstance(entries, list):
         raise ConfigError("contacts must be an array of tables ([[contacts]])")
     return ContactBook(entries)

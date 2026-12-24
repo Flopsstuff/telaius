@@ -24,7 +24,7 @@ class CallBase(unittest.IsolatedAsyncioTestCase):
         self.root = Path(tmp.name) / "calls"
         self.root.mkdir()
         self.patch_env({"TELAIUS_RUNTIME_DIR": str(Path(tmp.name) / "run"),
-                        "TELAIUS_ALLOW_ANY": "true",
+                        "TELAIUS_ALLOW": "any",
                         "TELAIUS_POLICY_QUIET_START": "00:00",
                         "TELAIUS_POLICY_QUIET_END": "00:00"})
         # the real waits are tuned for a human on the phone; tests do not have the time
@@ -228,7 +228,7 @@ class CancelTests(CallBase):
 
 class FailedCallTests(CallBase):
     async def test_foreground_entry_enforces_policy_outside_the_cli(self):
-        with mock.patch.dict(os.environ, {"TELAIUS_ALLOW_ANY": "", "TELAIUS_ALLOWLIST": ""}):
+        with mock.patch.dict(os.environ, {"TELAIUS_ALLOW": "none"}):
             with self.assertRaises(PolicyDenied):
                 await run_call(self.spec(), self.root)
         self.assertEqual(list(self.root.iterdir()), [])

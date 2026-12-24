@@ -2,6 +2,7 @@
 private/
 .env
 telaius.toml
+contacts.toml
 
 # Calls (recordings, transcripts, results) and scratch audio
 calls/

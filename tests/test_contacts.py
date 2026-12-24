@@ -69,16 +69,30 @@ class ContactBookTests(unittest.TestCase):
 class McpContactTests(McpTestCase):
     def setUp(self):
         super().setUp()
-        (self.tmp / "telaius.toml").write_text(CONFIG)
+        (self.tmp / "contacts.toml").write_text(CONFIG)
 
     def spec_of(self, call_id):
         return json.loads((self.tmp / "calls" / call_id / "spec.json").read_text())
 
-    def test_list_contacts_says_which_ones_the_policy_allows(self):
+    def test_allowed_follows_the_policy(self):
+        for allow, expected in (("contacts", True), ("any", True), ("none", False)):
+            with self.subTest(allow=allow), mock.patch.dict("os.environ", {"TELAIUS_ALLOW": allow}):
+                listed = self.value(self.call("list_contacts"))["contacts"]
+                self.assertEqual({c["allowed"] for c in listed}, {expected})
+
+    def test_contacts_left_in_the_main_config_are_a_config_error(self):
+        (self.tmp / "telaius.toml").write_text(CONFIG)
+        self.assertIn("contacts.toml", self.error(self.call("list_contacts"), "invalid_input"))
+
+    def test_no_contacts_file_is_an_empty_book(self):
+        (self.tmp / "contacts.toml").unlink()
+        self.assertEqual(self.value(self.call("list_contacts"))["contacts"], [])
+
+    def test_list_contacts_lists_and_searches_the_book(self):
         listed = self.value(self.call("list_contacts"))["contacts"]
         found = self.value(self.call("list_contacts", {"query": "ani"}))["contacts"]
 
-        self.assertEqual([(c["id"], c["allowed"]) for c in listed], [("owner", True), ("anna", False)])
+        self.assertEqual([(c["id"], c["allowed"]) for c in listed], [("owner", True), ("anna", True)])
         self.assertEqual(listed[0]["aliases"], ["я", "владелец", "me"])
         self.assertEqual([c["id"] for c in found], ["anna"])
 
@@ -117,9 +131,10 @@ class McpContactTests(McpTestCase):
 
         self.assertEqual(self.spec_of(call_id)["contact"], "owner")
 
-    def test_a_contact_off_the_allowlist_is_still_policy_denied(self):
-        self.error(self.call("make_call", {"contact": "Ania", "task": "Ask", "language": "pl"}), "policy_denied")
-        self.error(self.call("send_sms", {"contact": "anna", "text": "x"}), "policy_denied")
+    def test_allow_none_refuses_contacts_too(self):
+        with mock.patch.dict("os.environ", {"TELAIUS_ALLOW": "none"}):
+            self.error(self.call("make_call", {"contact": "Ania", "task": "Ask", "language": "pl"}), "policy_denied")
+            self.error(self.call("send_sms", {"contact": "anna", "text": "x"}), "policy_denied")
         self.assertFalse((self.tmp / "calls").exists() and any((self.tmp / "calls").iterdir()))
 
     def test_unknown_contacts_and_both_or_neither_destination_are_refused(self):
@@ -131,7 +146,7 @@ class McpContactTests(McpTestCase):
         self.error(self.call("send_sms", {"text": "x"}), "invalid_input")
 
     def test_a_broken_contact_book_is_invalid_input(self):
-        (self.tmp / "telaius.toml").write_text(CONFIG.replace('id = "anna"', 'id = "owner"'))
+        (self.tmp / "contacts.toml").write_text(CONFIG.replace('id = "anna"', 'id = "owner"'))
         self.error(self.call("list_contacts"), "invalid_input")
 
     def test_list_calls_filters_by_contact(self):
@@ -139,11 +154,9 @@ class McpContactTests(McpTestCase):
         patch_xai(self, FakeXai())
         mine = self.value(self.call("make_call", {"contact": "me", "task": "Ask", "language": "en"}))["call_id"]
         self.wait_until_over(mine)
-        (self.tmp / "telaius.toml").write_text(CONFIG.replace('"+48111111111"', '"+48222222222"'))
-        with mock.patch.dict("os.environ", {"TELAIUS_ALLOWLIST": f"{NUMBER},+48222222222"}):
-            other = self.value(self.call("make_call", {"contact": "anna", "task": "Ask",
-                                                       "language": "pl"}))["call_id"]
-            self.wait_until_over(other)
+        (self.tmp / "contacts.toml").write_text(CONFIG.replace('"+48111111111"', '"+48222222222"'))
+        other = self.value(self.call("make_call", {"contact": "anna", "task": "Ask", "language": "pl"}))["call_id"]
+        self.wait_until_over(other)
 
         by_alias = self.value(self.call("list_calls", {"contact": "владелец"}))["calls"]
         by_id = self.value(self.call("list_calls", {"contact": "anna"}))["calls"]

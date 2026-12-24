@@ -107,7 +107,7 @@ class SmsPolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp); record = {"direction": "out", "time": now.isoformat()}
             (path / "sms.jsonl").write_text(json.dumps(record) + "\n")
-            policy = Policy({"allowlist": ["+48000000000"], "sms_per_day": 2})
+            policy = Policy({"sms_per_day": 2}, contacts={"+48000000000"})
             self.assertEqual(policy.check_sms("+48000000000", path, now), "+48000000000")
             (path / "sms.jsonl").write_text((json.dumps(record) + "\n") * 2)
             with self.assertRaisesRegex(Exception, "daily SMS limit"):
