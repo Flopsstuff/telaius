@@ -46,6 +46,15 @@ class ContactBookTests(unittest.TestCase):
         self.assertEqual([c.id for c in self.book.search("ЛАД")], ["owner"])
         self.assertEqual([c.id for c in self.book.search()], ["owner", "anna"])
 
+    def test_search_falls_back_to_the_context_and_needs_every_word(self):
+        pool = {"id": "orbita", "name": "Orbita", "number": "333333333", "context": "Basen, recepcja. Flop swims there."}
+        book = ContactBook([OWNER, ANNA, pool])
+        self.assertEqual([c.id for c in book.search("BASEN")], ["orbita"])
+        self.assertEqual([c.id for c in book.search("basen orbita")], ["orbita"])
+        self.assertEqual([c.id for c in book.search("nowak anna")], ["anna"])
+        self.assertEqual([c.id for c in book.search("flop")], ["owner"], "a name wins over a mention in a context")
+        self.assertEqual(book.search("basen anna"), [])
+
     def test_numbers_are_normalized_and_found_back(self):
         self.assertEqual(self.book.get("anna").number, "+48111111111")
         self.assertEqual(self.book.by_number("+48111111111").id, "anna")
@@ -95,6 +104,14 @@ class McpContactTests(McpTestCase):
         self.assertEqual([(c["id"], c["allowed"]) for c in listed], [("owner", True), ("anna", True)])
         self.assertEqual(listed[0]["aliases"], ["я", "владелец", "me"])
         self.assertEqual([c["id"] for c in found], ["anna"])
+
+    def test_a_search_without_a_match_returns_the_book_in_brief(self):
+        result = self.value(self.call("list_contacts", {"query": "парикмахерская"}))
+        self.assertEqual(result["contacts"], [])
+        self.assertEqual(result["all_contacts"][1], {"id": "anna", "name": "Anna Nowak", "aliases": ["Ania"],
+                                                     "context": None})
+        self.assertIn("note", result)
+        self.assertEqual(set(self.value(self.call("list_contacts", {"query": "anna"}))), {"contacts"})
 
     def test_a_call_by_alias_gets_the_number_name_and_default_context(self):
         patch_modem(self, FakeModem())

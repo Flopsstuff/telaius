@@ -242,7 +242,7 @@ still use it: relay audio travels over interface 4, and `audio auto` tries it fi
 | tool | input | output |
 |---|---|---|
 | `get_modem_status` | — | the same as `telaius status --json` |
-| `list_contacts` | optional `query` (part of an id, name or alias) | `{contacts: [{id, name, aliases, number, context, allowed}]}` |
+| `list_contacts` | optional `query` (words from the id, name, aliases, else also the context) | `{contacts: [{id, name, aliases, number, context, allowed}]}`; when nothing matches also `note` and `all_contacts`, the whole book in brief (no numbers), so the agent can choose by meaning |
 | `add_contact` | `id`, `name`, `number`, optional `aliases`, `context` | `{contact: {…, allowed}}` as saved |
 | `update_contact` | `contact` (id, name or alias) and what changes: `name`, `number`, `aliases` (the full new list), `context` (`""` removes it) | `{contact: {…, allowed}}` as saved |
 | `remove_contact` | `contact` (id, name or alias) | `{removed: {…}}` |

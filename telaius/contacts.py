@@ -87,7 +87,7 @@ class ContactBook:
         """The contact whose id, name or alias is `ref` (any case)."""
         contact = self._by_key.get(_key(ref or ""))
         if not contact:
-            raise ContactNotFound(f"no contact {ref!r} in the contact book")
+            raise ContactNotFound(f"no contact {ref!r} in the contact book; find the right one with list_contacts")
         return contact
 
     def by_number(self, number):
@@ -96,11 +96,17 @@ class ContactBook:
         return found[0] if len(found) == 1 else None
 
     def search(self, query=None):
-        """Contacts whose id, name or an alias contains `query` (any case); all without one."""
+        """Contacts with every word of `query` (any case) in their id, name and aliases, or, when there
+        are none, in those and the context; all without a query."""
         if not query or not query.strip():
             return list(self.contacts)
-        query = _key(query)
-        return [c for c in self.contacts if any(query in key for key in c.keys())]
+        words = _key(query).split()
+
+        def having(text):
+            return [c for c in self.contacts if all(word in text(c) for word in words)]
+
+        return having(lambda c: "\n".join(c.keys())) or having(
+            lambda c: "\n".join([*c.keys(), _key(c.context or "")]))
 
 
 def from_config(config=None):

@@ -74,6 +74,8 @@ Telaius places real phone calls and sends real SMS through a mobile modem.
 - Name the person with `contact` (an id, name or alias from list_contacts, e.g. "me" for the
   owner when the book has that alias) instead of a phone_number; Telaius fills in the number and
   the contact's default context. Each contact's `allowed` says whether the policy lets you call it.
+- list_contacts also finds places by what they are ("barber", "swimming pool"). When no contact has
+  the words, it returns the whole book in brief: choose by meaning, and ask when several fit.
 - Change the contact book with add_contact, update_contact and remove_contact only when the owner
   asked for that change: the policy may allow calls to every contact. Never add a number just to
   get past policy_denied.
@@ -192,15 +194,25 @@ Contact = Annotated[str | None, Field(description=(
 
 @server.tool()
 async def list_contacts(
-    query: Annotated[str | None, Field(description="Part of an id, name or alias, any case; omit for all")] = None,
+    query: Annotated[str | None, Field(description=(
+        "A name or what it is, e.g. 'Anna' or 'barber': words from the id, name, aliases or context, any case; "
+        "omit for all"))] = None,
 ) -> dict:
     """The owner's contact book: id, name, aliases, number, default context, and `allowed`, whether
-    the owner's policy lets Telaius call or text this contact."""
+    the owner's policy lets Telaius call or text this contact. When nothing matches the query,
+    `contacts` is empty and `all_contacts` is the whole book in brief, to choose from by meaning."""
     with _tool_errors():
         cfg = load_config()
         policy = from_config(cfg, calls_path(cfg))
-        return {"contacts": [{**c.to_dict(), "allowed": policy.allows(c.number)}
-                             for c in contact_book(cfg).search(query)]}
+        book = contact_book(cfg)
+        found = book.search(query)
+        result = {"contacts": [{**c.to_dict(), "allowed": policy.allows(c.number)} for c in found]}
+        if book.contacts and not found:
+            result["note"] = ("No contact has these words. all_contacts is the whole book: use the one that is meant "
+                              "by it, ask the user when several fit, and say so when none does.")
+            result["all_contacts"] = [{"id": c.id, "name": c.name, "aliases": list(c.aliases), "context": c.context}
+                                      for c in book.contacts]
+        return result
 
 
 def _edit_contact(edit, *args, **fields):
@@ -217,7 +229,8 @@ async def add_contact(
     id: Annotated[str, Field(description="Short stable id: a-z, 0-9, _ and -, e.g. 'petya'; it cannot be changed later")],
     name: Annotated[str, Field(description="The person or place, as the owner calls it")],
     number: Annotated[str, Field(description="E.164 number, e.g. +48123456789")],
-    aliases: Annotated[list[str] | None, Field(description="Other names for the same contact")] = None,
+    aliases: Annotated[list[str] | None, Field(description=(
+        "Other names, and for a place the everyday words for what it is, e.g. 'парикмахерская', 'barber'"))] = None,
     context: Annotated[str | None, Field(description="Short default context for calls, e.g. 'Flop's friend'")] = None,
 ) -> dict:
     """Add someone to the owner's contact book, only at the owner's request: the policy may allow calls
