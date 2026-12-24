@@ -12,6 +12,7 @@ Tool failures are MCP tool errors (isError) whose text is `<code>: <reason>`, wi
 - modem_busy: another call, SMS or modem tool holds the modem
 - modem_not_ready: no modem, no SIM or network, or an I/O error talking to it
 - call_not_found: no call with this call_id
+- contact_not_found: no contact with this id, name or alias in the contact book
 - internal_error: anything else (the worker did not start, a crash); details only in the log
 
 Reasons never carry file system paths; the full error goes to the stderr log.
@@ -31,9 +32,10 @@ from pydantic import Field, ValidationError
 from telaius.callspec import CallSpec
 from telaius.callstore import find_call, list_calls as stored_calls, read_spec, read_status, request_cancel
 from telaius.config import calls_path, env_value, load_config, setting
-from telaius.errors import CODES, CallNotFound, ConfigError, ModemBusy, TelaiusError, public_error
+from telaius.contacts import from_config as contact_book
+from telaius.errors import CODES, CallNotFound, ConfigError, ContactNotFound, ModemBusy, TelaiusError, public_error
 from telaius.logs import setup
-from telaius.policy import from_config
+from telaius.policy import from_config, normalize_number
 from telaius.prompts import LANGS
 from telaius.sms import list_sms as read_inbox, send_sms as submit_sms
 from telaius.status import modem_status
@@ -66,6 +68,9 @@ Telaius places real phone calls and sends real SMS through a mobile modem.
   is listed in `unresolved` instead of being guessed.
 - If your client supports the MCP Tasks extension, make_call returns a task instead; poll it
   with tasks/get until it is completed, and cancel it with tasks/cancel.
+- Name the person with `contact` (an id, name or alias from list_contacts, e.g. "me" for the
+  owner when the book has that alias) instead of a phone_number; Telaius fills in the number and
+  the contact's default context. Each contact's `allowed` says whether the policy lets you call it.
 - Destinations are limited by the owner's allowlist and quiet hours; one modem serves one call
   or SMS at a time (modem_busy).
 """
@@ -128,17 +133,32 @@ def _calls_dir():
     return calls_path(load_config())
 
 
+def _destination(cfg, contact, phone_number):
+    """(number, Contact or None) for exactly one of `contact` and `phone_number`."""
+    if (contact is None) == (phone_number is None):
+        raise ConfigError("pass either contact or phone_number, not both or neither")
+    book = contact_book(cfg)
+    if contact is not None:
+        found = book.get(contact)
+        return found.number, found
+    return phone_number, book.by_number(normalize_number(phone_number))
+
+
 def _active_call(root):
     return next((c["call_id"] for c in stored_calls(root, limit=5) if c.get("state") not in TERMINAL), None)
 
 
-def _make_call(phone_number, task, callee, context, constraints, language, formal, voice, max_seconds,
+def _make_call(contact, phone_number, task, callee, context, constraints, language, formal, voice, max_seconds,
                result_schema):
     cfg = load_config()
     root = calls_path(cfg)
     defaults = cfg.get("call", cfg)
-    spec = CallSpec(number=phone_number, task=task, callee=callee, context=context, constraints=constraints,
-                    lang=language, formal=formal,
+    number, person = _destination(cfg, contact, phone_number)
+    if person:
+        callee = callee or person.name
+        context = person.context if context is None else context
+    spec = CallSpec(number=number, task=task, callee=callee, context=context, constraints=constraints,
+                    lang=language, formal=formal, contact=person.id if person else None,
                     voice=voice or setting("voice", defaults.get("voice", "rex"), cfg),
                     audio=setting("audio", defaults.get("audio", "auto"), cfg),
                     max_seconds=float(max_seconds if max_seconds is not None
@@ -159,13 +179,36 @@ async def get_modem_status() -> dict:
         return await asyncio.to_thread(modem_status)
 
 
+Contact = Annotated[str | None, Field(description=(
+    "Who to reach: an id, name or alias from list_contacts; Telaius fills in the number. "
+    "Pass this or phone_number"))]
+
+
+@server.tool()
+async def list_contacts(
+    query: Annotated[str | None, Field(description="Part of an id, name or alias, any case; omit for all")] = None,
+) -> dict:
+    """The owner's contact book: id, name, aliases, number, default context, and `allowed`, whether
+    the owner's policy lets Telaius call or text this contact (off the allowlist it is refused)."""
+    with _tool_errors():
+        cfg = load_config()
+        policy = from_config(cfg, calls_path(cfg))
+        return {"contacts": [{**c.to_dict(), "allowed": policy.allow_any or c.number in policy.allowlist}
+                             for c in contact_book(cfg).search(query)]}
+
+
 @server.tool()
 async def make_call(
-    phone_number: Annotated[str, Field(description="E.164 number, e.g. +48123456789; must be on the owner's allowlist")],
     task: Annotated[str, Field(description="What the call must achieve, in plain words")],
     language: Annotated[Language, Field(description="Language of the call")],
-    callee: Annotated[str | None, Field(description="Who is called, e.g. 'Anna, Flop's colleague'")] = None,
-    context: Annotated[str | None, Field(description="Facts the bot may use in the call")] = None,
+    contact: Contact = None,
+    phone_number: Annotated[str | None, Field(description=(
+        "E.164 number, e.g. +48123456789, when the person is not in the contact book; must be on the "
+        "owner's allowlist. Pass this or contact"))] = None,
+    callee: Annotated[str | None, Field(description=(
+        "Who is called, e.g. 'Anna, Flop's colleague'; default the contact's name"))] = None,
+    context: Annotated[str | None, Field(description=(
+        "Facts the bot may use in the call; default the contact's default context"))] = None,
     constraints: Annotated[str | None, Field(description="Hard limits: what the bot must not promise or disclose")] = None,
     formal: Annotated[bool, Field(description="True for companies and institutions: question first, formal address")] = False,
     voice: Annotated[str | None, Field(description="xAI voice (rex, leo, sal, eve, ara); default from config")] = None,
@@ -180,7 +223,7 @@ async def make_call(
     get_call_result. Call only people who agreed to it; the bot introduces itself as the owner's AI
     assistant. Closing this client does not end the call; use end_call for that."""
     with _tool_errors():
-        return await asyncio.to_thread(_make_call, phone_number, task, callee, context, constraints, language,
+        return await asyncio.to_thread(_make_call, contact, phone_number, task, callee, context, constraints, language,
                                        formal, voice, max_seconds, result_schema)
 
 
@@ -212,12 +255,12 @@ def _call_result(call_id, include_transcript):
     status = read_status(directory)
     result_file = directory / "result.json"
     if status.get("state") not in TERMINAL or not result_file.exists():
-        return {"call_id": call_id, "ready": status.get("state") in TERMINAL, "state": status.get("state"),
+        return {"call_id": call_id, "contact": status.get("contact"), "ready": status.get("state") in TERMINAL, "state": status.get("state"),
                 "final_status": status.get("final_status"), "outcome": None, "summary": None, "data": None,
                 "unresolved": [], "end_reason": status.get("end_reason"), "error": status.get("error")}
     record = json.loads(result_file.read_text())
     audio, transcript = record.get("audio_file"), directory / "transcript.txt"
-    output = {"call_id": call_id, "ready": True, "state": status.get("state"),
+    output = {"call_id": call_id, "contact": record.get("contact"), "ready": True, "state": status.get("state"),
               "final_status": record.get("final_status"), "outcome": record.get("outcome"),
               "summary": record.get("summary"), "data": record.get("data"),
               "unresolved": record.get("unresolved", []), "end_reason": record.get("end_reason"),
@@ -256,28 +299,51 @@ def _brief(directory, status):
         spec = read_spec(directory)
     except (CallNotFound, ConfigError, ValueError):
         spec = None
-    return {"call_id": status.get("call_id", directory.name), "state": status.get("state"),
+    return {"call_id": status.get("call_id", directory.name), "contact": status.get("contact"),
+            "state": status.get("state"),
             "final_status": status.get("final_status"), "end_reason": status.get("end_reason"),
             "started_at": status.get("started_at"), "ended_at": status.get("ended_at"),
             "callee": spec.callee if spec else None, "task": spec.task if spec else None}
 
 
+def _contact_id(cfg, contact):
+    """The id for a list_calls filter; an id no longer in the book still finds its old calls."""
+    try:
+        return contact_book(cfg).get(contact).id
+    except ContactNotFound:
+        return contact
+
+
 @server.tool()
-async def list_calls(limit: Annotated[int, Field(ge=1, le=100)] = 20) -> dict:
-    """The most recent calls, newest first, in brief."""
+async def list_calls(
+    limit: Annotated[int, Field(ge=1, le=100)] = 20,
+    contact: Annotated[str | None, Field(description="Only calls to this contact (id, name or alias)")] = None,
+) -> dict:
+    """The most recent calls, newest first, in brief; `contact` keeps the calls to one contact."""
     with _tool_errors():
-        root = _calls_dir()
-        return {"calls": [_brief(root / c.get("call_id", ""), c) for c in stored_calls(root, limit)]}
+        cfg = load_config()
+        root = calls_path(cfg)
+        wanted = None if contact is None else _contact_id(cfg, contact)
+        return {"calls": [_brief(root / c.get("call_id", ""), c) for c in stored_calls(root, limit, wanted)]}
+
+
+def _send_sms(contact, phone_number, text):
+    cfg = load_config()
+    number, _ = _destination(cfg, contact, phone_number)
+    return submit_sms(number, text, cfg)
 
 
 @server.tool()
 async def send_sms(
-    phone_number: Annotated[str, Field(description="E.164 number; must be on the owner's allowlist")],
     text: Annotated[str, Field(min_length=1, description="Message text; Cyrillic, Polish and long texts are fine")],
+    contact: Contact = None,
+    phone_number: Annotated[str | None, Field(description=(
+        "E.164 number when the person is not in the contact book; must be on the owner's allowlist. "
+        "Pass this or contact"))] = None,
 ) -> dict:
     """Send an SMS and return {ok, parts, message_refs}. Long or non-Latin texts go as several parts."""
     with _tool_errors():
-        result = await asyncio.to_thread(submit_sms, phone_number, text)
+        result = await asyncio.to_thread(_send_sms, contact, phone_number, text)
         return {key: value for key, value in result.items() if value is not None}
 
 

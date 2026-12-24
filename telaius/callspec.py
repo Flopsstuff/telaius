@@ -68,6 +68,7 @@ class CallSpec:
     audio: str = "auto"
     max_seconds: float = 120
     result_schema: dict = None
+    contact: str = None  # id in the contact book, recorded in status.json and result.json
 
     def __post_init__(self):
         if self.lang not in LANGS:
