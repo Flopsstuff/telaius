@@ -2,6 +2,9 @@
 private/
 .env
 telaius.toml
+# Docker: the mounted config directory (telaius.toml, .env) and the local compose file
+/config/
+docker-compose.yml
 
 # Calls (recordings, transcripts, results) and scratch audio
 calls/
