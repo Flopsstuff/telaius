@@ -15,7 +15,7 @@ except ImportError:  # the optional extra telaius[mcp] is not installed
     Client = None
 
 from telaius.callspec import CallSpec, check_result_schema
-from telaius.errors import ConfigError
+from telaius.errors import ConfigError, XaiError
 from telaius.lock import ModemLock
 from telaius.prompts import build_instructions, tools
 from tests.fakes import FakeAtPort, FakeModem, FakeXai, patch_modem, patch_xai
@@ -84,7 +84,7 @@ class McpServerTests(unittest.TestCase):
             patcher = mock.patch(f"telaius.session.{name}", value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        for name in ("telaius", "mcp"):
+        for name in ("telaius", "telaius.mcp", "mcp"):
             quiet = logging.getLogger(name)
             quiet.disabled = True
             self.addCleanup(setattr, quiet, "disabled", False)
@@ -126,9 +126,17 @@ class McpServerTests(unittest.TestCase):
         assert not result.is_error, result.content[0].text
         return json.loads(result.content[0].text)
 
-    def error(self, result):
+    def error(self, result, code=None):
+        """The text of a tool error, which must start with one of the documented codes."""
+        from telaius.mcp_server import CODES
+
         self.assertTrue(result.is_error, "expected a tool error")
-        return result.content[0].text
+        text = result.content[0].text
+        self.assertIn(text.split(":")[0], CODES, text)
+        if code:
+            self.assertTrue(text.startswith(f"{code}: "), text)
+        self.assertNotIn(str(self.tmp), text)
+        return text
 
     def wait_until_over(self, call_id):
         for _ in range(20):
@@ -186,31 +194,72 @@ class McpServerTests(unittest.TestCase):
 
     def test_a_number_off_the_allowlist_is_policy_denied(self):
         text = self.error(self.call("make_call", {"phone_number": "+48111111111", "task": "x", "language": "pl"}))
-        self.assertIn("policy_denied", text)
+        self.assertTrue(text.startswith("policy_denied: "), text)
         self.assertFalse((self.tmp / "calls").exists() and any((self.tmp / "calls").iterdir()))
 
     def test_a_busy_modem_is_modem_busy(self):
         with ModemLock("call 2026-01-01_12-00-00_other"):
             text = self.error(self.call("make_call", {"phone_number": NUMBER, "task": "x", "language": "ru"}))
             status = self.value(self.call("get_modem_status"))
-        self.assertIn("modem_busy", text)
+        self.assertTrue(text.startswith("modem_busy: "), text)
         self.assertIn("2026-01-01_12-00-00_other", text)
         self.assertTrue(status["busy"])
 
     def test_an_invalid_schema_is_invalid_input(self):
         text = self.error(self.call("make_call", {"phone_number": NUMBER, "task": "x", "language": "ru",
                                                   "result_schema": {"type": "array"}}))
-        self.assertIn("invalid_input", text)
+        self.assertTrue(text.startswith("invalid_input: "), text)
 
-    def test_out_of_range_arguments_are_refused(self):
-        self.error(self.call("make_call", {"phone_number": NUMBER, "task": "x", "language": "de"}))
-        self.error(self.call("get_call_status", {"call_id": "x", "wait_seconds": 61}))
+    def test_invalid_arguments_are_invalid_input_with_the_code_first(self):
+        for name, args, field in (("make_call", {"phone_number": NUMBER, "task": "x", "language": "de"}, "language"),
+                                  ("make_call", {"phone_number": NUMBER, "language": "en"}, "task"),
+                                  ("get_call_status", {"call_id": "x", "wait_seconds": 61}, "wait_seconds"),
+                                  ("list_sms", {"limit": "many"}, "limit")):
+            with self.subTest(field=field):
+                text = self.error(self.call(name, args), "invalid_input")
+                self.assertIn(f"{field}: ", text)
+                self.assertNotIn("Error executing tool", text)
 
-    def test_an_unknown_call_is_call_not_found(self):
+    def test_an_unknown_tool_is_invalid_input(self):
+        self.error(self.call("hack_the_planet"), "invalid_input")
+
+    def test_an_unknown_call_is_call_not_found_without_paths(self):
         for name in ("get_call_status", "get_call_result", "end_call"):
             with self.subTest(name):
-                self.assertIn("call_not_found", self.error(self.call(name, {"call_id": "2026-01-01_00-00-00_nobody"})))
-        self.assertIn("call_not_found", self.error(self.call("get_call_result", {"call_id": "../etc"})))
+                self.error(self.call(name, {"call_id": "2026-01-01_00-00-00_nobody"}), "call_not_found")
+        (self.tmp / "calls" / "2026-01-01_00-00-00_empty").mkdir(parents=True)
+        text = self.error(self.call("get_call_status", {"call_id": "2026-01-01_00-00-00_empty"}), "call_not_found")
+        self.assertNotIn("/", text)
+
+    def test_a_call_id_is_one_directory_name(self):
+        (self.tmp / "calls" / "2026-01-01_00-00-00_x").mkdir(parents=True)
+        for bad in ("..", ".", "", "../etc", "2026-01-01_00-00-00_x/..", "a\\b", "/etc"):
+            with self.subTest(bad=bad):
+                self.error(self.call("get_call_status", {"call_id": bad}), "invalid_input")
+
+    def test_a_modem_io_error_is_modem_not_ready_without_the_path(self):
+        error = OSError(13, "Permission denied", "/dev/serial/by-id/usb-SimTech-if02-port0")
+        with mock.patch("telaius.mcp_server.modem_status", side_effect=error):
+            text = self.error(self.call("get_modem_status"), "modem_not_ready")
+        self.assertIn("EACCES", text)
+        self.assertNotIn("/dev", text)
+
+    def test_other_failures_are_internal_error_without_details(self):
+        for error in (XaiError("could not configure the xAI session"), RuntimeError("crash in /home/x")):
+            with self.subTest(error=type(error).__name__), \
+                    mock.patch("telaius.mcp_server.modem_status", side_effect=error):
+                self.assertNotIn("/home", self.error(self.call("get_modem_status"), "internal_error"))
+
+    def test_a_worker_that_does_not_start_is_internal_error(self):
+        with mock.patch("telaius.worker._spawn", side_effect=OSError(2, "No such file", "/home/x/python")):
+            text = self.error(self.call("make_call", {"phone_number": NUMBER, "task": "x", "language": "en"}),
+                              "internal_error")
+        self.assertNotIn("/home", text)
+
+    def test_an_unreadable_config_is_invalid_input_without_the_path(self):
+        (self.tmp / "telaius.toml").write_text("this is = = not toml")
+        text = self.error(self.call("list_calls"), "invalid_input")
+        self.assertNotIn("telaius.toml", text)
 
     def test_list_calls_is_brief_and_newest_first(self):
         patch_modem(self, FakeModem(FakeAtPort(answer="NO CARRIER")))

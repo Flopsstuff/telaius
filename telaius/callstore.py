@@ -18,7 +18,7 @@ import wave
 from pathlib import Path
 
 from telaius.callspec import CallSpec
-from telaius.errors import CallNotFound
+from telaius.errors import CallNotFound, ConfigError
 
 CALLS_DIR = Path(__file__).resolve().parents[1] / "calls"
 MP3_BITRATE = "48k"  # plenty for 16 kHz mono speech
@@ -72,7 +72,7 @@ def write_spec(directory, spec):
 def read_spec(directory):
     path = Path(directory) / SPEC_FILE
     if not path.exists():
-        raise CallNotFound(f"no {SPEC_FILE} in {directory}")
+        raise CallNotFound(f"call {Path(directory).name!r} has no {SPEC_FILE}")
     return CallSpec.from_dict(json.loads(path.read_text()))
 
 
@@ -122,7 +122,7 @@ def read_status(directory):
     """The call's status. A worker that died without writing an end is reported as failed."""
     path = Path(directory) / STATUS_FILE
     if not path.exists():
-        raise CallNotFound(f"no {STATUS_FILE} in {directory}")
+        raise CallNotFound(f"call {Path(directory).name!r} has no {STATUS_FILE}")
     status = json.loads(path.read_text())
     pid = status.get("pid")
     if status.get("state") not in ("ended", "failed") and pid and not pid_alive(pid):
@@ -131,6 +131,8 @@ def read_status(directory):
 
 
 def find_call(call_id, root=CALLS_DIR):
+    if call_id in ("", ".", "..") or any(c in call_id for c in "/\\\0"):
+        raise ConfigError(f"call_id must be the name of one call directory, not {call_id!r}")
     directory = Path(root) / call_id
     if not directory.is_dir() or directory.name != call_id:
         raise CallNotFound(f"call {call_id!r} was not found")

@@ -13,6 +13,10 @@ class ConfigError(TelaiusError):
     code = "config_error"
 
 
+class ConfigFileError(ConfigError):
+    """The config file itself cannot be read; the message names its path."""
+
+
 class ModemNotFound(TelaiusError):
     code = "modem_not_found"
 
