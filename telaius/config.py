@@ -7,7 +7,7 @@ import os
 import tomllib
 from pathlib import Path
 
-from telaius.errors import ConfigError
+from telaius.errors import ConfigError, ConfigFileError
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -47,7 +47,7 @@ def load_config():
         with path.open("rb") as source:
             return tomllib.load(source)
     except (OSError, tomllib.TOMLDecodeError) as error:
-        raise ConfigError(f"cannot read {path}: {error}") from error
+        raise ConfigFileError(f"cannot read {path}: {error}") from error
 
 
 def setting(name, default=None, config=None):

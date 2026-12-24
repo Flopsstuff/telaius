@@ -140,7 +140,9 @@ Calls go to `calls/`, and test audio (`calltest`, `--no-call`) goes to `recordin
 ## MCP
 
 `telaius-mcp` is an MCP server over stdio for AI agents, built on the same core, policy and modem
-lock as the CLI. It needs the `mcp` extra (`pip install -e '.[mcp]'`, official MCP Python SDK 2.x).
+lock as the CLI. It needs the `mcp` extra (`pip install -e '.[mcp]'`, official MCP Python SDK
+2.4.1 or newer 2.x). Tested with SDK 2.4.1, which negotiates MCP protocol `2026-07-28` with the SDK's
+own client.
 Add it to Claude Code:
 
 ```bash
@@ -180,9 +182,25 @@ read the result later with `get_call_result` or `telaius calls show` from a new 
 runs in the caller's cgroup, so stopping the whole service that hosts the agent (for example
 `systemctl --user stop` of its unit) does end the call; the record then reads `cancelled` or,
 on SIGKILL, `failed` with `worker died`. A second `make_call` while a call
-runs is `modem_busy`. Failures are MCP tool errors whose text starts with a code —
-`modem_busy`, `modem_not_ready`, `policy_denied`, `call_not_found` or `invalid_input` — followed
-by a readable reason. Logs go to stderr; stdout carries only the protocol.
+runs is `modem_busy`. Logs go to stderr; stdout carries only the protocol.
+
+Failures are MCP tool errors (`isError: true`) whose single text item is `<code>: <reason>`, with
+the code first (the server drops the SDK's usual `Error executing tool …` prefix), for example
+`invalid_input: language: Input should be 'en', 'pl' or 'ru'`. These are all the codes:
+
+| code | when |
+|---|---|
+| `invalid_input` | arguments that fail the tool's schema (wrong type or value, missing field, unknown tool), an invalid `result_schema`, a `call_id` that is not the name of one call directory (`..`, `.`, empty, with `/` or `\`), an unreadable config |
+| `policy_denied` | the number is not on the allowlist, quiet hours, or another policy limit |
+| `modem_busy` | another call, SMS or modem tool holds the modem |
+| `modem_not_ready` | no modem, no SIM or network, or an I/O error talking to it (only the errno name, e.g. `EACCES`, is returned) |
+| `call_not_found` | no call with this `call_id` |
+| `internal_error` | anything else: the call worker did not start, an xAI failure, a crash |
+
+Reasons never contain file system paths or the text of unexpected exceptions; the full error is in
+the server's stderr log. Once a call has started, failures during the call (for example xAI) are
+not tool errors: they show up in `get_call_status` / `get_call_result` as `final_status: failed`
+with `end_reason` and `error`.
 
 `result_schema` is a JSON Schema with `"type": "object"` (at most 4 KB and 8 levels deep; anything
 else is `invalid_input`). It becomes the `data` parameter of the bot's `end_call` and
@@ -209,5 +227,15 @@ The same schema works from the CLI: `telaius call NUMBER --task "…" --result-s
 No modem and no network needed: whole calls run against a fake modem (AT and PCM ports, so the real
 AT parsing and audio threads are exercised) and a fake xAI Realtime server — answered, unanswered,
 busy, hung up by the callee, cancelled from outside, and a modem that is already in use.
-The MCP server is tested through an in-process MCP client on the same fakes (with the `mcp`
-extra installed; without it those tests are skipped).
+The MCP server is tested through an in-process MCP client on the same fakes, and end to end over
+stdio: the SDK's stdio client starts `python -m tests.mcp_stdio_server` (the real `telaius-mcp`
+`main()` with the fake modem, fake xAI and the call worker in a thread, every `TELAIUS_*` path in a
+temporary directory) and runs `list_tools`, `make_call` with `result_schema`, `get_call_status`,
+`get_call_result`, `end_call`, `send_sms` and `list_sms`. Both need the `mcp` extra; without it
+they are skipped. The end-to-end test alone:
+
+```bash
+.venv/bin/python -m unittest tests.test_mcp_stdio -v
+```
+
+CI (`.github/workflows/ci.yml`) runs the whole suite on Python 3.13 on Linux with the `mcp` extra.

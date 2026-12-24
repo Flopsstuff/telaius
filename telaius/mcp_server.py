@@ -4,21 +4,31 @@ A thin layer over the same core as the CLI: calls run in the background worker (
 at once and the call outlives the client), and the outbound policy and the modem lock are the
 ones the CLI uses. stdout carries only the MCP protocol; logs go to stderr.
 
-Tool failures are MCP tool errors whose text starts with a stable code: modem_busy,
-modem_not_ready, policy_denied, call_not_found or invalid_input.
+Tool failures are MCP tool errors (isError) whose text is `<code>: <reason>`, with one of CODES:
+
+- invalid_input: an argument fails the tool's schema, a bad result_schema or call_id, a config error
+- policy_denied: the number is off the allowlist, quiet hours, or a policy limit
+- modem_busy: another call, SMS or modem tool holds the modem
+- modem_not_ready: no modem, no SIM or network, or an I/O error talking to it
+- call_not_found: no call with this call_id
+- internal_error: anything else (the worker did not start, a crash); details only in the log
+
+Reasons never carry file system paths; the full error goes to the stderr log.
 """
 import asyncio
 import contextlib
+import errno
 import json
+import logging
 import time
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from telaius.callspec import CallSpec
 from telaius.callstore import find_call, list_calls as stored_calls, read_spec, read_status, request_cancel
 from telaius.config import calls_path, load_config, setting
-from telaius.errors import CallNotFound, ConfigError, ModemBusy, ModemNotFound, TelaiusError
+from telaius.errors import CallNotFound, ConfigError, ConfigFileError, ModemBusy, ModemNotFound, TelaiusError
 from telaius.logs import setup
 from telaius.policy import from_config
 from telaius.prompts import LANGS
@@ -28,13 +38,17 @@ from telaius.worker import start_call
 
 try:
     from mcp.server.mcpserver import MCPServer
-    from mcp.server.mcpserver.exceptions import ToolError
+    from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+    from mcp.types import CallToolResult, TextContent
 except ImportError as error:  # the SDK is the optional extra telaius[mcp]
     raise SystemExit(f"telaius-mcp needs the MCP SDK: pip install 'telaius[mcp]' ({error})") from error
 
 TERMINAL = ("ended", "failed")
 POLL = 0.25  # seconds between status.json reads while get_call_status waits
-CODES = {ConfigError: "invalid_input", ModemNotFound: "modem_not_ready"}
+CODES = ("invalid_input", "policy_denied", "modem_busy", "modem_not_ready", "call_not_found", "internal_error")
+RENAMED = {ConfigError.code: "invalid_input", ModemNotFound.code: "modem_not_ready"}
+
+log = logging.getLogger("telaius.mcp")
 
 INSTRUCTIONS = """\
 Telaius places real phone calls and sends real SMS through a mobile modem.
@@ -50,7 +64,38 @@ Telaius places real phone calls and sends real SMS through a mobile modem.
   or SMS at a time (modem_busy).
 """
 
-server = MCPServer("telaius", instructions=INSTRUCTIONS)
+
+def _failure(text):
+    return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
+
+
+def _invalid_fields(error):
+    return "; ".join(f"{'.'.join(str(part) for part in item['loc']) or 'arguments'}: {item['msg']}"
+                     for item in error.errors())
+
+
+class TelaiusServer(MCPServer):
+    """The SDK puts `Error executing tool <name>: ` before every tool error; here the code comes first."""
+
+    async def call_tool(self, name, arguments, context=None):
+        try:
+            return await super().call_tool(name, arguments, context)
+        except UnexpectedToolError:
+            log.exception("tool %s crashed", name)
+            return _failure("internal_error: the tool failed unexpectedly; see the server log")
+        except ToolError as error:
+            cause = error.__cause__
+            if isinstance(cause, ValidationError):
+                text = f"invalid_input: {_invalid_fields(cause)}"
+            elif isinstance(cause, ToolError):
+                text = str(cause)
+            else:  # an unknown tool name
+                text = f"invalid_input: {error}"
+            log.info("tool %s failed: %s", name, text)
+            return _failure(text)
+
+
+server = TelaiusServer("telaius", instructions=INSTRUCTIONS)
 
 Language = Literal[tuple(LANGS)]
 
@@ -61,12 +106,21 @@ def _tool_errors():
         yield
     except ToolError:
         raise
+    except ConfigFileError as error:
+        log.error("%s", error)
+        raise ToolError("invalid_input: the server's config file cannot be read; see the server log") from error
     except TelaiusError as error:
-        raise ToolError(f"{CODES.get(type(error), error.code)}: {error}") from error
+        code = RENAMED.get(error.code, error.code)
+        if code in CODES:
+            raise ToolError(f"{code}: {error}") from error
+        log.error("%s: %s", error.code, error)
+        raise ToolError(f"internal_error: the request failed ({error.code}); see the server log") from error
     except ValueError as error:  # includes json.JSONDecodeError
         raise ToolError(f"invalid_input: {error}") from error
-    except OSError as error:  # includes usb.core.USBError
-        raise ToolError(f"modem_not_ready: {error}") from error
+    except OSError as error:  # includes usb.core.USBError; its text may name a device or file
+        log.error("modem I/O failed: %s", error)
+        reason = errno.errorcode.get(error.errno, type(error).__name__) if error.errno else type(error).__name__
+        raise ToolError(f"modem_not_ready: the modem cannot be reached ({reason}); see the server log") from error
 
 
 def _calls_dir():
