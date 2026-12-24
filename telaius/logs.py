@@ -26,6 +26,7 @@ def setup(verbose=False, stream=sys.stderr):
         handler.setFormatter(_Elapsed(FORMAT))
         handler._telaius_stderr = True
         log.addHandler(handler)
+    log.propagate = False  # the MCP SDK puts a handler on the root logger too; one line per record
     return log
 
 

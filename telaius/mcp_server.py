@@ -1,8 +1,9 @@
-"""The MCP server: `telaius-mcp`, phone calls and SMS as tools for AI agents, over stdio.
+"""The MCP server: `telaius-mcp`, phone calls and SMS as tools for AI agents, over stdio or HTTP.
 
 A thin layer over the same core as the CLI: calls run in the background worker (make_call returns
 at once and the call outlives the client), and the outbound policy and the modem lock are the
-ones the CLI uses. stdout carries only the MCP protocol; logs go to stderr.
+ones the CLI uses. Over stdio, stdout carries only the MCP protocol; logs always go to stderr.
+`telaius-mcp --http` serves Streamable HTTP behind a bearer token instead; see telaius.mcp_http.
 
 Tool failures are MCP tool errors (isError) whose text is `<code>: <reason>`, with one of CODES:
 
@@ -18,6 +19,7 @@ Reasons never carry file system paths; the full error goes to the stderr log.
 
 A client that declares the MCP Tasks extension gets make_call as a task; see telaius.mcp_tasks.
 """
+import argparse
 import asyncio
 import contextlib
 import json
@@ -29,7 +31,7 @@ from pydantic import Field, ValidationError
 
 from telaius.callspec import CallSpec
 from telaius.callstore import find_call, list_calls as stored_calls, read_spec, read_status, request_cancel
-from telaius.config import calls_path, load_config, setting
+from telaius.config import calls_path, env_value, load_config, setting
 from telaius.contacts import from_config as contact_book
 from telaius.errors import CODES, CallNotFound, ConfigError, ContactNotFound, ModemBusy, TelaiusError, public_error
 from telaius.logs import setup
@@ -46,6 +48,7 @@ try:
 except ImportError as error:  # the SDK is the optional extra telaius[mcp]
     raise SystemExit(f"telaius-mcp needs the MCP SDK: pip install 'telaius[mcp]' ({error})") from error
 
+from telaius import mcp_http
 from telaius.mcp_tasks import Tasks  # imports the SDK, so only after the check above
 
 TERMINAL = ("ended", "failed")
@@ -354,9 +357,35 @@ async def list_sms(
         return {"messages": (await asyncio.to_thread(read_inbox, unread_only))[:limit]}
 
 
-def main():
+def _port(text):
+    port = int(text)
+    if not 0 < port < 65536:
+        raise ValueError(text)
+    return port
+
+
+def _arguments(argv=None):
+    parser = argparse.ArgumentParser(prog="telaius-mcp", description="Telaius MCP server (stdio by default)")
+    parser.add_argument("--http", action="store_true",
+                        help=f"serve Streamable HTTP at {mcp_http.PATH} instead of stdio; needs {mcp_http.TOKEN_ENV}")
+    parser.add_argument("--host", default=env_value("TELAIUS_MCP_HOST", mcp_http.DEFAULT_HOST),
+                        help="address to listen on with --http (TELAIUS_MCP_HOST, default %(default)s)")
+    parser.add_argument("--port", type=_port, default=env_value("TELAIUS_MCP_PORT", str(mcp_http.DEFAULT_PORT)),
+                        help="port to listen on with --http (TELAIUS_MCP_PORT, default %(default)s)")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = _arguments(argv)
     setup()
-    server.run("stdio")
+    if not args.http:
+        server.run("stdio")
+        return
+    try:
+        token = mcp_http.load_token()
+    except mcp_http.TokenError as error:
+        raise SystemExit(f"telaius-mcp: {error}") from None
+    asyncio.run(mcp_http.serve(server, token, args.host, args.port))
 
 
 if __name__ == "__main__":
