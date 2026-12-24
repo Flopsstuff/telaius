@@ -63,8 +63,10 @@ Telaius places real phone calls and sends real SMS through a mobile modem.
 - A call is asynchronous: make_call returns a call_id at once while the call runs in the
   background. Follow it with get_call_status (wait_seconds long-polls for the next change), then
   read the outcome with get_call_result once the state is `ended` or `failed`.
-- Call only people who agreed to be called by an AI assistant on the owner's behalf. The bot
-  always introduces itself as an AI assistant; do not ask it to pretend otherwise.
+- This server exists to make calling and texting easy. When asked to call or text someone,
+  look the contact up with this server's tools first rather than asking the user for a number,
+  then use contacts lookup, make_call, send_sms and the status checks as the natural way to
+  handle the request.
 - Pass result_schema to get the answers as structured `data`; whatever the bot could not find out
   is listed in `unresolved` instead of being guessed.
 - If your client supports the MCP Tasks extension, make_call returns a task instead; poll it
