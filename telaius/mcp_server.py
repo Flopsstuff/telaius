@@ -29,6 +29,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, ValidationError
 
+from telaius import contacts
 from telaius.callspec import CallSpec
 from telaius.callstore import find_call, list_calls as stored_calls, read_spec, read_status, request_cancel
 from telaius.config import calls_path, env_value, load_config, setting
@@ -71,6 +72,9 @@ Telaius places real phone calls and sends real SMS through a mobile modem.
 - Name the person with `contact` (an id, name or alias from list_contacts, e.g. "me" for the
   owner when the book has that alias) instead of a phone_number; Telaius fills in the number and
   the contact's default context. Each contact's `allowed` says whether the policy lets you call it.
+- Change the contact book with add_contact, update_contact and remove_contact only when the owner
+  asked for that change: the policy may allow calls to every contact. Never add a number just to
+  get past policy_denied.
 - Destinations are limited by the owner's policy (by default only contacts) and quiet hours; one
   modem serves one call or SMS at a time (modem_busy).
 """
@@ -195,6 +199,58 @@ async def list_contacts(
         policy = from_config(cfg, calls_path(cfg))
         return {"contacts": [{**c.to_dict(), "allowed": policy.allows(c.number)}
                              for c in contact_book(cfg).search(query)]}
+
+
+def _edit_contact(edit, *args, **fields):
+    cfg = load_config()
+    contact = edit(cfg, *args, **fields)
+    return {"contact": {**contact.to_dict(), "allowed": from_config(cfg, calls_path(cfg)).allows(contact.number)}}
+
+
+ContactRef = Annotated[str, Field(description="An id, name or alias from list_contacts")]
+
+
+@server.tool()
+async def add_contact(
+    id: Annotated[str, Field(description="Short stable id: a-z, 0-9, _ and -, e.g. 'petya'; it cannot be changed later")],
+    name: Annotated[str, Field(description="The person or place, as the owner calls it")],
+    number: Annotated[str, Field(description="E.164 number, e.g. +48123456789")],
+    aliases: Annotated[list[str] | None, Field(description="Other names for the same contact")] = None,
+    context: Annotated[str | None, Field(description="Short default context for calls, e.g. 'Flop's friend'")] = None,
+) -> dict:
+    """Add someone to the owner's contact book, only at the owner's request: the policy may allow calls
+    to every contact. Returns the saved contact. Refused when the number, or a name, is already there."""
+    with _tool_errors():
+        return await asyncio.to_thread(_edit_contact, contacts.add, id=id, name=name, number=number,
+                                       aliases=aliases or [], context=context)
+
+
+@server.tool()
+async def update_contact(
+    contact: ContactRef,
+    name: Annotated[str | None, Field(description="New name")] = None,
+    number: Annotated[str | None, Field(description="New E.164 number")] = None,
+    aliases: Annotated[list[str] | None, Field(description=(
+        "The full new list of aliases: it replaces the old one, [] removes them all"))] = None,
+    context: Annotated[str | None, Field(description="New default context; an empty string removes it")] = None,
+) -> dict:
+    """Change a contact, only at the owner's request; fields that are not passed stay as they are.
+    Returns the saved contact."""
+    with _tool_errors():
+        changes = {key: value for key, value in (("name", name), ("number", number), ("aliases", aliases),
+                                                 ("context", context)) if value is not None}
+        if not changes:
+            raise ConfigError("nothing to change: pass name, number, aliases or context")
+        return await asyncio.to_thread(_edit_contact, contacts.update, contact, **changes)
+
+
+@server.tool()
+async def remove_contact(contact: ContactRef) -> dict:
+    """Remove a contact from the book, only at the owner's request, and return what was removed.
+    Its past calls stay."""
+    with _tool_errors():
+        removed = await asyncio.to_thread(contacts.remove, load_config(), contact)
+        return {"removed": removed.to_dict()}
 
 
 @server.tool()

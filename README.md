@@ -243,6 +243,9 @@ still use it: relay audio travels over interface 4, and `audio auto` tries it fi
 |---|---|---|
 | `get_modem_status` | — | the same as `telaius status --json` |
 | `list_contacts` | optional `query` (part of an id, name or alias) | `{contacts: [{id, name, aliases, number, context, allowed}]}` |
+| `add_contact` | `id`, `name`, `number`, optional `aliases`, `context` | `{contact: {…, allowed}}` as saved |
+| `update_contact` | `contact` (id, name or alias) and what changes: `name`, `number`, `aliases` (the full new list), `context` (`""` removes it) | `{contact: {…, allowed}}` as saved |
+| `remove_contact` | `contact` (id, name or alias) | `{removed: {…}}` |
 | `make_call` | `contact` (id, name or alias) or `phone_number`, `task`, `language` (`ru`/`pl`/`en`), optional `callee`, `context`, `constraints`, `formal`, `voice`, `max_seconds`, `result_schema` | `{call_id, status}` at once |
 | `get_call_status` | `call_id`, `wait_seconds` 0–60 (waits for the next state change) | `state`, `final_status`, `end_reason`, times, `error` |
 | `get_call_result` | `call_id`, `include_transcript` (default false) | `contact`, `ready`, `outcome`, `summary`, `data`, `unresolved`, `end_reason`, `duration_s`, `network`, `recording` and `transcript_file` paths |
@@ -326,6 +329,13 @@ calls.
 With `[policy] allow = "contacts"` the book is also the list of who may be called and texted, so
 adding someone to it lets agents call them. Any other number is `policy_denied`; quiet hours and
 daily limits apply to contacts as usual. `list_contacts` shows the outcome of `allow` as `allowed`.
+
+Agents can edit the book with `add_contact`, `update_contact` and `remove_contact`; the CLI has no
+such commands. Only the entry concerned is rewritten, so comments and other entries stay. The tools
+tell agents to do this only at the owner's request, but nothing enforces it: with
+`allow = "contacts"` an agent that adds a number can then call it. To rule that out, make the file
+read-only for the server, as the Docker setup does by mounting `/config` read-only; the tools then
+answer `invalid_input: the contact book cannot be written`.
 
 Ids are 1–64 characters of `a-z`, `0-9`, `_` and `-`. Ids, names and aliases are one namespace,
 compared without case and extra spaces: a key that two contacts share is a config error

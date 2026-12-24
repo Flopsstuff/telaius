@@ -73,7 +73,8 @@ class McpStdioTests(unittest.TestCase):
 
         self.assertEqual(version, "2026-07-28")
         self.assertEqual(tools, {"get_modem_status", "make_call", "get_call_status", "get_call_result",
-                                 "end_call", "list_calls", "send_sms", "list_sms", "list_contacts"})
+                                 "end_call", "list_calls", "send_sms", "list_sms", "list_contacts",
+                                 "add_contact", "update_contact", "remove_contact"})
         self.assertEqual(started["status"], "created")
         self.assertEqual((status["state"], status["final_status"]), ("ended", "completed"))
         self.assertEqual((result["outcome"], result["data"], result["unresolved"]),
