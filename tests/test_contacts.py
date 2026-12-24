@@ -178,6 +178,77 @@ class McpContactTests(McpTestCase):
         journal = (self.tmp / "messages" / "sms.jsonl").read_text().splitlines()
         self.assertEqual(json.loads(journal[-1])["number"], NUMBER)
 
+    def book(self):
+        return (self.tmp / "contacts.toml").read_text()
+
+    def test_an_added_contact_is_saved_and_can_be_called_by_name(self):
+        added = self.value(self.call("add_contact", {
+            "id": "petya", "name": 'Петя "Кот" \\ Ко', "number": "222 222 222", "aliases": ["Пётр"],
+            "context": "Друг.\nГоворит по-русски."}))["contact"]
+        found = self.value(self.call("list_contacts", {"query": "пётр"}))["contacts"]
+
+        self.assertEqual((added["number"], added["allowed"]), ("+48222222222", True))
+        self.assertEqual(found, [added])
+        self.assertEqual(added["context"], "Друг.\nГоворит по-русски.")
+        self.assertTrue(self.book().startswith(CONFIG.strip()))
+
+    def test_the_first_contact_creates_the_file(self):
+        (self.tmp / "contacts.toml").unlink()
+        self.value(self.call("add_contact", {"id": "petya", "name": "Петя", "number": "+48222222222"}))
+        self.assertEqual([c["id"] for c in self.value(self.call("list_contacts"))["contacts"]], ["petya"])
+
+    def test_an_update_changes_only_the_given_fields_and_keeps_comments(self):
+        path = self.tmp / "contacts.toml"
+        path.write_text("# my people\n" + CONFIG.replace("\n[[contacts]]\nid = \"anna\"",
+                                                          "\n# from work\n[[contacts]]\nid = \"anna\""))
+        changed = self.value(self.call("update_contact", {"contact": "Я", "aliases": ["me", "Босс"]}))["contact"]
+        self.assertEqual((changed["id"], changed["name"], changed["number"], changed["aliases"], changed["context"]),
+                         ("owner", "Flop", NUMBER, ["me", "Босс"], "The owner. Speak informally."))
+        cleared = self.value(self.call("update_contact", {"contact": "me", "context": ""}))["contact"]
+        self.assertIsNone(cleared["context"])
+        self.assertIn("# my people\n", self.book())
+        self.assertIn("# from work\n[[contacts]]\nid = \"anna\"", self.book())
+
+    def test_a_removed_contact_is_gone_and_the_others_stay(self):
+        path = self.tmp / "contacts.toml"
+        path.write_text(CONFIG.replace("\n[[contacts]]\nid = \"anna\"", "\n# from work\n[[contacts]]\nid = \"anna\""))
+        removed = self.value(self.call("remove_contact", {"contact": "me"}))["removed"]
+        self.assertEqual(removed["id"], "owner")
+        self.assertEqual([c["id"] for c in self.value(self.call("list_contacts"))["contacts"]], ["anna"])
+        self.assertIn("# from work\n[[contacts]]", self.book())
+        self.value(self.call("remove_contact", {"contact": "anna"}))
+        self.assertEqual(self.value(self.call("list_contacts"))["contacts"], [])
+
+    def test_a_refused_edit_leaves_the_file_as_it_was(self):
+        new = {"id": "petya", "name": "Петя", "number": "+48222222222"}
+        for tool, args, code in (
+                ("add_contact", {**new, "id": "anna"}, "invalid_input"),
+                ("add_contact", {**new, "aliases": ["ANIA"]}, "invalid_input"),
+                ("add_contact", {**new, "number": NUMBER}, "invalid_input"),
+                ("add_contact", {**new, "number": "12"}, "invalid_input"),
+                ("add_contact", {**new, "id": "Петя"}, "invalid_input"),
+                ("update_contact", {"contact": "anna", "name": "flop"}, "invalid_input"),
+                ("update_contact", {"contact": "anna", "number": NUMBER}, "invalid_input"),
+                ("update_contact", {"contact": "anna"}, "invalid_input"),
+                ("update_contact", {"contact": "Marek", "name": "x"}, "contact_not_found"),
+                ("remove_contact", {"contact": "Marek"}, "contact_not_found")):
+            with self.subTest(tool=tool, args=args):
+                self.error(self.call(tool, args), code)
+                self.assertEqual(self.book(), CONFIG)
+
+    def test_a_book_in_another_toml_form_is_not_damaged(self):
+        text = f'contacts = [{{id = "owner", name = "Flop", number = "{NUMBER}"}}]\n'
+        (self.tmp / "contacts.toml").write_text(text)
+        self.error(self.call("add_contact", {"id": "petya", "name": "Петя", "number": "+48222222222"}), "invalid_input")
+        self.error(self.call("remove_contact", {"contact": "owner"}), "invalid_input")
+        self.assertEqual(self.book(), text)
+
+    def test_a_read_only_book_is_invalid_input(self):
+        with mock.patch("telaius.contacts.tempfile.mkstemp", side_effect=OSError(30, "Read-only file system")):
+            text = self.error(self.call("remove_contact", {"contact": "me"}), "invalid_input")
+        self.assertIn("cannot be written", text)
+        self.assertEqual(self.book(), CONFIG)
+
 
 if __name__ == "__main__":
     unittest.main()

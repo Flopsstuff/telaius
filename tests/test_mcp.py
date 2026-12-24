@@ -159,7 +159,8 @@ class McpServerTests(McpTestCase):
                 return {tool.name for tool in (await client.list_tools()).tools}
         self.assertEqual(asyncio.run(go()), {"get_modem_status", "make_call", "get_call_status", "get_call_result",
                                              "end_call", "list_calls", "send_sms", "list_sms",
-                                             "list_contacts"})
+                                             "list_contacts", "add_contact", "update_contact",
+                                             "remove_contact"})
 
     def test_a_call_with_a_result_schema_returns_filled_data(self):
         patch_modem(self, FakeModem())
@@ -167,7 +168,7 @@ class McpServerTests(McpTestCase):
 
         started = self.value(self.call("make_call", {"phone_number": NUMBER, "task": "Ask when he is free",
                                                      "language": "en", "result_schema": SCHEMA}))
-        self.assertEqual(started["status"], "created")
+        self.assertIn(started["status"], ("created", "dialing"))  # the worker may already have started
         status = self.wait_until_over(started["call_id"])
         result = self.value(self.call("get_call_result", {"call_id": started["call_id"],
                                                           "include_transcript": True}))

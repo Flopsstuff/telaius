@@ -6,12 +6,22 @@ Whether it may be called or texted is decided by the policy: `allow` ("contacts"
 
 Ids, names and aliases are one namespace, compared case-insensitively: a key that would point at
 two contacts is a config error, so a lookup never has to guess.
+
+add, update and remove edit contacts.toml itself: only the entry concerned is rewritten, so the
+owner's comments and the other entries stay as they are.
 """
+import contextlib
 import dataclasses
+import fcntl
+import json
+import os
 import re
+import tempfile
+import tomllib
 
 from telaius.config import contacts_path, load_config, read_toml
-from telaius.errors import ConfigError, ContactNotFound
+from telaius.errors import ConfigError, ConfigFileError, ContactNotFound
+from telaius.lock import lock_path
 from telaius.policy import normalize_number
 
 ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -101,3 +111,111 @@ def from_config(config=None):
     if not isinstance(entries, list):
         raise ConfigError("contacts must be an array of tables ([[contacts]])")
     return ContactBook(entries)
+
+
+HEADER = re.compile(r"\s*\[\[\s*contacts\s*\]\]\s*(#.*)?")
+
+
+def _toml(value):
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(map(_toml, value)) + "]"
+    # a JSON string is a TOML basic string, except that TOML also wants DEL escaped
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def _render(contact):
+    fields = {key: value for key, value in contact.to_dict().items() if value}
+    return ["[[contacts]]", *(f"{key} = {_toml(value)}" for key, value in fields.items())]
+
+
+def _blocks(lines):
+    """The (start, end) lines of each entry, without the blank lines and comments after it."""
+    starts = [n for n, line in enumerate(lines) if HEADER.fullmatch(line)]
+    for start, end in zip(starts, [*starts[1:], len(lines)]):
+        while not lines[end - 1].strip() or lines[end - 1].lstrip().startswith("#"):
+            end -= 1
+        yield start, end
+
+
+@contextlib.contextmanager
+def _editing(config):
+    """(path, text, book) of the contact book, with other writers kept out until the end."""
+    config = load_config() if config is None else config
+    lock = lock_path().with_name("contacts.lock")
+    try:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with lock.open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            path = contacts_path(config).resolve()
+            book = from_config(config)
+            yield path, path.read_text(encoding="utf-8") if path.exists() else "", book
+    except OSError as error:
+        raise ConfigFileError(f"cannot write the contact book: {error}",
+                              "the contact book cannot be written") from error
+
+
+def _save(path, lines, expected):
+    """Replace the file at once, and only when it reads back as exactly the `expected` contacts."""
+    text = "\n".join(lines).strip("\n") + "\n"
+    try:
+        same = ContactBook(tomllib.loads(text).get("contacts", [])).contacts == expected
+    except (tomllib.TOMLDecodeError, ConfigError):
+        same = False
+    if not same:
+        raise ConfigError("the contact book is written in a way that cannot be edited automatically; edit it by hand")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(text)
+            os.fchmod(out.fileno(), path.stat().st_mode & 0o777 if path.exists() else 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def _checked(contacts, changed):
+    """`contacts` as a valid book in which no other contact has the number of `changed`."""
+    book = ContactBook([c.to_dict() for c in contacts])
+    other = next((c for c in book.contacts if c.number == changed.number and c.id != changed.id), None)
+    if other:
+        raise ConfigError(f"this number is already in the contact book as {other.id}")
+    return book.contacts
+
+
+def add(config, **fields):
+    with _editing(config) as (path, text, book):
+        contact = _contact(fields, len(book.contacts))
+        contacts = _checked([*book.contacts, contact], contact)
+        _save(path, [*text.rstrip().splitlines(), "", *_render(contact)], contacts)
+        return contact
+
+
+def update(config, ref, **changes):
+    """Change the given fields of the contact `ref`; its id stays."""
+    with _editing(config) as (path, text, book):
+        old = book.get(ref)
+        n = book.contacts.index(old)
+        contact = _contact({**old.to_dict(), **changes}, n)
+        contacts = _checked([*book.contacts[:n], contact, *book.contacts[n + 1:]], contact)
+        _replace(path, text, n, _render(contact), contacts)
+        return contact
+
+
+def remove(config, ref):
+    with _editing(config) as (path, text, book):
+        contact = book.get(ref)
+        n = book.contacts.index(contact)
+        _replace(path, text, n, [], [c for c in book.contacts if c != contact])
+        return contact
+
+
+def _replace(path, text, n, entry, expected):
+    lines = text.splitlines()
+    blocks = list(_blocks(lines))
+    if len(blocks) <= n:
+        raise ConfigError("the contact book is written in a way that cannot be edited automatically; edit it by hand")
+    start, end = blocks[n]
+    if not entry and end < len(lines) and not lines[end].strip():
+        end += 1  # the blank line that separated the removed entry from the next one
+    _save(path, [*lines[:start], *entry, *lines[end:]], expected)
