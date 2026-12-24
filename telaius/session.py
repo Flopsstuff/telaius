@@ -122,8 +122,10 @@ class CallSession:
                        "voice": self.spec.voice, "bot_name": bot_name(self.spec.lang, self.spec.voice),
                        "audio": "relay" if self.spec.audio == "auto" else self.spec.audio,
                        "audio_requested": self.spec.audio, "task": self.spec.task, "callee": self.spec.callee,
-                       "context": self.spec.context, "started_at": stamp(), "answered": False, "network": None}
-        self._status = {"call_id": self.dir.name, "pid": os.getpid(), "started_at": self.record["started_at"],
+                       "contact": self.spec.contact, "context": self.spec.context, "started_at": stamp(),
+                       "answered": False, "network": None}
+        self._status = {"call_id": self.dir.name, "contact": self.spec.contact, "pid": os.getpid(),
+                        "started_at": self.record["started_at"],
                         "answered_at": None, "ended_at": None, "final_status": None,
                         "end_reason": None, "error": None}
         self._set_state("created")

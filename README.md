@@ -117,7 +117,7 @@ Each call writes `calls/<date>_<time>_<callee>/` (gitignored) with `call.mp3` (b
 The call directory exists from the moment the call starts and holds `spec.json` (what was asked) and `status.json`, rewritten on every state change and every few seconds in between, so `elapsed` tells a running call from a stuck one:
 
 ```json
-{ "call_id": "2026-11-15_12-30-00_masha", "state": "in_call", "final_status": null,
+{ "call_id": "2026-11-15_12-30-00_masha", "contact": "masha", "state": "in_call", "final_status": null,
   "end_reason": null, "pid": 31337, "started_at": "…", "answered_at": "…", "elapsed": 42.5 }
 ```
 
@@ -166,12 +166,13 @@ are not in the repository's `.env` / `telaius.toml`:
 | tool | input | output |
 |---|---|---|
 | `get_modem_status` | — | the same as `telaius status --json` |
-| `make_call` | `phone_number`, `task`, `language` (`ru`/`pl`/`en`), optional `callee`, `context`, `constraints`, `formal`, `voice`, `max_seconds`, `result_schema` | `{call_id, status}` at once |
+| `list_contacts` | optional `query` (part of an id, name or alias) | `{contacts: [{id, name, aliases, number, context, allowed}]}` |
+| `make_call` | `contact` (id, name or alias) or `phone_number`, `task`, `language` (`ru`/`pl`/`en`), optional `callee`, `context`, `constraints`, `formal`, `voice`, `max_seconds`, `result_schema` | `{call_id, status}` at once |
 | `get_call_status` | `call_id`, `wait_seconds` 0–60 (waits for the next state change) | `state`, `final_status`, `end_reason`, times, `error` |
-| `get_call_result` | `call_id`, `include_transcript` (default false) | `ready`, `outcome`, `summary`, `data`, `unresolved`, `end_reason`, `duration_s`, `network`, `recording` and `transcript_file` paths |
+| `get_call_result` | `call_id`, `include_transcript` (default false) | `contact`, `ready`, `outcome`, `summary`, `data`, `unresolved`, `end_reason`, `duration_s`, `network`, `recording` and `transcript_file` paths |
 | `end_call` | `call_id` | `{ok, state, was_running}`; a finished call is not an error |
-| `list_calls` | `limit` | `{calls: [...]}`, newest first, in brief |
-| `send_sms` | `phone_number`, `text` | `{ok, parts, message_refs}` |
+| `list_calls` | `limit`, optional `contact` (id, name or alias) | `{calls: [...]}`, newest first, in brief, each with its `contact` |
+| `send_sms` | `contact` or `phone_number`, `text` | `{ok, parts, message_refs}` |
 | `list_sms` | `unread_only`, `limit` | `{messages: [...]}`, long messages joined |
 
 Calls are asynchronous: `make_call` starts the background worker (as `telaius call --detach`
@@ -190,11 +191,12 @@ the code first (the server drops the SDK's usual `Error executing tool …` pref
 
 | code | when |
 |---|---|
-| `invalid_input` | arguments that fail the tool's schema (wrong type or value, missing field, unknown tool), an invalid `result_schema`, a `call_id` that is not the name of one call directory (`..`, `.`, empty, with `/` or `\`), an unreadable config |
+| `invalid_input` | arguments that fail the tool's schema (wrong type or value, missing field, unknown tool), both or neither of `contact` and `phone_number`, an invalid `result_schema`, an invalid contact book, a `call_id` that is not the name of one call directory (`..`, `.`, empty, with `/` or `\`), an unreadable config |
 | `policy_denied` | the number is not on the allowlist, quiet hours, or another policy limit |
 | `modem_busy` | another call, SMS or modem tool holds the modem |
 | `modem_not_ready` | no modem, no SIM or network, or an I/O error talking to it (only the errno name, e.g. `EACCES`, is returned) |
 | `call_not_found` | no call with this `call_id` |
+| `contact_not_found` | no contact with this id, name or alias in the contact book |
 | `internal_error` | anything else: the call worker did not start, an xAI failure, a crash |
 
 Reasons never contain file system paths or the text of unexpected exceptions; the full error is in
@@ -220,6 +222,41 @@ what it heard and to answer `null` plus an `unresolved` item rather than guess. 
 
 The same schema works from the CLI: `telaius call NUMBER --task "…" --result-schema schema.json`;
 `result.json` then has `data` and `unresolved` as well.
+
+### Contacts
+
+The contact book lets an agent say "call me" instead of a number. It is the `[[contacts]]` array
+in `telaius.toml` (gitignored; see `telaius.example.toml`):
+
+```toml
+[[contacts]]
+id = "owner"                       # stable: it is what call records and list_calls use
+name = "Flop"
+aliases = ["me", "я", "владелец"]  # any number of other names for the same person
+number = "+48000000000"
+context = "The owner of this phone. Speak informally."
+```
+
+`make_call` and `send_sms` take `contact` (an id, name or alias, any case) instead of
+`phone_number`, and Telaius fills in the number. A call to a contact also gets the contact's name
+as `callee` and its `context` as the call's context, unless the caller passes its own (an empty
+`context` counts as its own). A call by `phone_number` to a number that is in the book is recorded
+as that contact too. The contact id goes into the call's `spec.json`, `status.json` and
+`result.json` (`contact`, `null` for a number outside the book), and `list_calls` with `contact`
+returns only the calls to that contact; an id that is no longer in the book still finds its old
+calls.
+
+The book only names numbers; it does not allow them. Calls and SMS to a contact go through the
+same policy as any number: if the number is not on `[policy] allowlist` (and `allow_any` is off),
+it is `policy_denied`, and quiet hours and daily limits apply as usual. `list_contacts` shows
+this as `allowed`. So adding someone to the book does not let an agent call them; that stays a
+separate decision on the allowlist.
+
+Ids are 1–64 characters of `a-z`, `0-9`, `_` and `-`. Ids, names and aliases are one namespace,
+compared without case and extra spaces: a key that two contacts share is a config error
+(`invalid_input` from every tool that reads the book), so a name never resolves to the wrong
+person. Keep `context` short; what an agent knows about a person belongs in the agent's own
+memory, not in Telaius.
 
 ### Tasks (`io.modelcontextprotocol/tasks`)
 

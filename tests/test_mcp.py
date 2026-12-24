@@ -150,12 +150,13 @@ class McpTestCase(unittest.TestCase):
 @unittest.skipIf(Client is None, "the mcp extra is not installed")
 class McpServerTests(McpTestCase):
 
-    def test_all_eight_tools_are_listed(self):
+    def test_all_nine_tools_are_listed(self):
         async def go():
             async with Client(self.server) as client:
                 return {tool.name for tool in (await client.list_tools()).tools}
         self.assertEqual(asyncio.run(go()), {"get_modem_status", "make_call", "get_call_status", "get_call_result",
-                                             "end_call", "list_calls", "send_sms", "list_sms"})
+                                             "end_call", "list_calls", "send_sms", "list_sms",
+                                             "list_contacts"})
 
     def test_a_call_with_a_result_schema_returns_filled_data(self):
         patch_modem(self, FakeModem())
