@@ -1,4 +1,6 @@
 """Prompt config key parity and build_instructions completeness across languages."""
+import tests.hermetic  # noqa: F401
+
 import re
 import unittest
 

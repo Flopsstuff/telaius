@@ -1,4 +1,6 @@
 """The call directory, the modem lock and the background worker."""
+import tests.hermetic  # noqa: F401
+
 import contextlib
 import json
 import logging

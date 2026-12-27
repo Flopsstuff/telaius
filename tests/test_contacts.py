@@ -1,4 +1,6 @@
 """The contact book, and calling and texting by contact through the MCP server, on the fakes."""
+import tests.hermetic  # noqa: F401
+
 import json
 import unittest
 from unittest import mock

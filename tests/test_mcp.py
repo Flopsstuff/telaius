@@ -1,4 +1,6 @@
 """The MCP server, through a real MCP client in the same process, on the fake modem and xAI."""
+import tests.hermetic  # noqa: F401
+
 import asyncio
 import json
 import logging

@@ -1,3 +1,5 @@
+import tests.hermetic  # noqa: F401
+
 import time
 import unittest
 

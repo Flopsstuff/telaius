@@ -1,4 +1,6 @@
 """`telaius-mcp` end to end over stdio: the SDK's stdio client starts tests/mcp_stdio_server.py."""
+import tests.hermetic  # noqa: F401
+
 import asyncio
 import json
 import os
