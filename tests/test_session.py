@@ -1,4 +1,6 @@
 """Whole calls against the fake modem and the fake xAI: answered, not answered, cancelled, failed."""
+import tests.hermetic  # noqa: F401
+
 import asyncio
 import logging
 import os

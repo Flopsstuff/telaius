@@ -1,4 +1,6 @@
 """The MCP Tasks extension (ext-tasks 2026-07-28) for make_call, on the fake modem and xAI."""
+import tests.hermetic  # noqa: F401
+
 import asyncio
 import hashlib
 import json

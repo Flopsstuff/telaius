@@ -1,4 +1,6 @@
 """`telaius-mcp --http`: the bearer token check, and the server end to end over Streamable HTTP."""
+import tests.hermetic  # noqa: F401
+
 import asyncio
 import json
 import os
