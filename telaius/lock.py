@@ -14,6 +14,9 @@ from pathlib import Path
 
 from telaius.errors import ModemBusy
 
+BACKGROUND = "sms archive"
+BACKGROUND_WAIT = 20
+
 
 def lock_path():
     if os.environ.get("TELAIUS_RUNTIME_DIR"):
@@ -25,12 +28,15 @@ def lock_path():
     return base / "modem.lock"
 
 
-def _holder(fd):
+def _info(fd):
     try:
         os.lseek(fd, 0, os.SEEK_SET)
-        info = json.loads(os.read(fd, 4096) or "{}")
+        return json.loads(os.read(fd, 4096) or "{}")
     except (OSError, json.JSONDecodeError):
-        info = {}
+        return {}
+
+
+def _holder(info):
     if not info:
         return "held by another process"
     held = f"held by {info.get('purpose') or 'unknown'} (pid {info.get('pid')}"
@@ -40,22 +46,33 @@ def _holder(fd):
 
 
 class ModemLock:
-    """Context manager; raises ModemBusy instead of waiting."""
+    """Context manager; raises ModemBusy instead of waiting.
 
-    def __init__(self, purpose, path=None):
+    The one exception is the background SMS archiver: its runs are short and come every few
+    minutes, so a call or an SMS that meets it waits for it rather than failing.
+    """
+
+    def __init__(self, purpose, path=None, background_wait=BACKGROUND_WAIT):
         self.purpose = purpose
         self.path = Path(path) if path else lock_path()
+        self.background_wait = background_wait
         self.fd = None
 
     def acquire(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            held = _holder(fd)
-            os.close(fd)
-            raise ModemBusy(f"the modem is {held}") from None
+        deadline = time.monotonic() + self.background_wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                info = _info(fd)
+                if info.get("purpose") == BACKGROUND and time.monotonic() < deadline:
+                    time.sleep(0.2)
+                    continue
+                os.close(fd)
+                raise ModemBusy(f"the modem is {_holder(info)}") from None
         os.ftruncate(fd, 0)
         os.write(fd, json.dumps({"pid": os.getpid(), "purpose": self.purpose,
                                  "since": time.strftime("%Y-%m-%dT%H:%M:%S%z")}).encode())

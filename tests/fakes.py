@@ -18,12 +18,21 @@ class FakeAtPort:
         self.answer, self.answer_delay = answer, answer_delay
         self.hangup_after = hangup_after  # seconds after the answer: the callee hangs up
         self.rate = rate
-        self.inbox = list(inbox)  # SMS on the SIM: (index, deliver PDU)
+        self.inbox = list(inbox)  # SMS on the SIM: (index, deliver PDU) or (index, PDU, stat)
+        self.me = []  # the same for the modem's own ME storage
+        self.total = 30
+        self.storage = "SM"
         self.sms_refs = 0
         self.commands = []
         self._out = bytearray()
         self._due = []  # (monotonic deadline, text)
         self._lock = threading.Lock()
+
+    def slots(self):
+        return self.me if self.storage == "ME" else self.inbox
+
+    def entries(self):
+        return [(entry[0], entry[1], entry[2] if len(entry) > 2 else 0) for entry in self.slots()]
 
     def _reply(self, text):
         with self._lock:
@@ -43,10 +52,24 @@ class FakeAtPort:
             with self._lock:
                 self._out.extend(b"\r\n> ")
         elif cmd.startswith("AT+CPMS?"):
-            self._reply(f'+CPMS: "SM",{len(self.inbox)},30,"SM",{len(self.inbox)},30,"SM",{len(self.inbox)},30\r\nOK')
+            used = len(self.slots())
+            self._reply(f'+CPMS: "{self.storage}",{used},{self.total},"SM",{used},{self.total},"SM",{used},{self.total}\r\nOK')
+        elif cmd.startswith("AT+CPMS="):
+            self.storage = cmd.split('"')[1]
+            used = len(self.slots())
+            self._reply(f"+CPMS: {used},{self.total},{used},{self.total},{used},{self.total}\r\nOK")
         elif cmd.startswith("AT+CMGL="):
-            listed = "".join(f"+CMGL: {i},0,,{len(pdu) // 2 - 1}\r\n{pdu}\r\n" for i, pdu in self.inbox)
+            listed = "".join(f"+CMGL: {i},{stat},,{len(pdu) // 2 - 1}\r\n{pdu}\r\n" for i, pdu, stat in self.entries())
             self._reply(listed + "OK")
+        elif cmd.startswith("AT+CMGR="):
+            index = int(cmd.split("=")[1])
+            found = next(((pdu, stat) for i, pdu, stat in self.entries() if i == index), None)
+            self._reply(f"+CMGR: {found[1]},,{len(found[0]) // 2 - 1}\r\n{found[0]}\r\nOK" if found else "OK")
+        elif cmd.startswith("AT+CMGD="):
+            index = int(cmd.split("=")[1])
+            slots = self.slots()
+            slots[:] = [entry for entry in slots if entry[0] != index]
+            self._reply("OK")
         elif cmd.startswith("AT+CPCMFRM?"):
             self._reply(f"+CPCMFRM: {1 if self.rate == 16000 else 0}\r\nOK")
         elif cmd.startswith("AT+CPSI?"):

@@ -117,22 +117,19 @@ class SmsPolicyTests(unittest.TestCase):
 
 
 class SmsServiceTests(unittest.TestCase):
-    def test_list_keeps_valid_messages_when_one_pdu_is_not_deliver(self):
+    def test_list_keeps_valid_messages_and_archives_a_broken_one_raw(self):
+        from tests.fakes import FakeAtPort, FakeModem, patch_modem
         valid = deliver_pdu("+48000000000", "valid")
-        invalid = bytearray.fromhex(deliver_pdu("+48000000000", "draft")); invalid[1] = 1
-        replies = iter(("OK", '+CPMS: "SM",2,20\r\nOK', "OK",
-                        f'+CMGL: 1,2,,23\r\n{invalid.hex()}\r\n+CMGL: 2,0,,23\r\n{valid}\r\nOK'))
-        channel = SimpleNamespace(send=lambda *args, **kwargs: next(replies))
-        with tempfile.TemporaryDirectory() as tmp, \
-             mock.patch("telaius.sms.open_modem", return_value=object()), \
-             mock.patch("telaius.sms.open_port"), \
-             mock.patch("telaius.sms.AtChannel", return_value=channel), \
-             mock.patch("telaius.sms.close_modem"):
+        invalid = bytearray.fromhex(deliver_pdu("+48000000000", "draft")); invalid[1] = 2
+        patch_modem(self, FakeModem(FakeAtPort(inbox=[(1, invalid.hex().upper()), (2, valid)])), modules=("telaius.sms",))
+        with tempfile.TemporaryDirectory() as tmp:
             from telaius.sms import SmsService
             messages = SmsService(tmp).list()
-        self.assertEqual(next(item["error"] for item in messages if "error" in item),
+            journal = Path(tmp) / "sms.jsonl"
+        self.assertEqual(next(item["error"] for item in messages if item["kind"] == "undecodable"),
                          "PDU is not SMS-DELIVER")
-        self.assertEqual(next(item["text"] for item in messages if "text" in item), "valid")
+        self.assertEqual(next(item["text"] for item in messages if item["kind"] == "sms"), "valid")
+        self.assertFalse(journal.exists())
 
 
 if __name__ == "__main__":

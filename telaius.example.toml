@@ -18,3 +18,12 @@ timezone = "Europe/Warsaw"
 [policy.quiet_hours]
 start = "22:00"
 end = "09:00"
+
+[sms_archive]
+# `telaius sms archive` (the systemd timer in deploy/) copies incoming SMS to messages/inbox/.
+# With delete = true it then frees their SIM slots; leave it false until the archive is checked.
+delete = false
+storages = ["SM", "ME"]
+orphan_hours = 24      # parts of a long SMS still incomplete after this are archived raw and freed
+warn_percent = 80      # the pass fails (and says why) when a storage is this full
+stale_minutes = 60     # ... or when no pass has succeeded for this long

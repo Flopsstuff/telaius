@@ -102,12 +102,29 @@ when possible, including the extension characters `{ } [ ] ~ \\ ^ | €`; all ot
 uses UCS2. Long messages are split with 160/153 GSM-7 or 70/67 UCS2 limits and reassembled
 from concatenation headers when listed.
 
-`sms send` also accepts `--file FILE`; use `--file -` or text `-` for stdin. Incoming IDs
-include their modem storage (`SM:12` or `ME:4`). `sms list` does not alter messages,
-`sms read ID` marks one modem entry read, and deletion is always explicit through
-`sms delete ID|--read|--all`. Attempts are journaled in gitignored `messages/sms.jsonl`,
-which supplies the daily SMS policy counter. The limit counts submitted messages, not
-their encoded parts; one concatenated message consumes one daily allowance.
+`sms send` also accepts `--file FILE`; use `--file -` or text `-` for stdin. Sent messages are
+journaled in gitignored `messages/sms.jsonl`, which supplies the daily SMS policy counter. The
+limit counts submitted messages, not their encoded parts; one concatenated message consumes one
+daily allowance.
+
+Incoming SMS are kept in the private, gitignored archive `messages/inbox/` (one 0600 JSON file
+per message, raw PDUs included). A systemd timer runs `telaius sms archive` every two minutes; with
+`[sms_archive] delete = true` it frees the SIM slots of archived messages, so the SIM does not fill
+up. [docs/SMS_ARCHIVE.md](docs/SMS_ARCHIVE.md) has the setup, what it deletes and what it never
+deletes, and how to recover.
+
+`sms list` first archives what is new on the SIM (it never deletes) and then lists the archive,
+newest first, including messages no longer on the SIM (`on_sim: false`, `id: null`) and long
+messages still waiting for parts (`complete: false`, `missing`). `--unread` returns each message
+once. IDs of messages still on the SIM include their storage (`SM:12` or `ME:4`); `sms read ID`
+marks one modem entry read, and `sms delete ID|--read|--all` deletes explicitly.
+
+```bash
+.venv/bin/telaius sms archive --dry-run   # one pass, archive only
+.venv/bin/telaius sms archive             # one pass as configured (what the timer runs)
+.venv/bin/telaius sms archive --status    # SIM slots, last successful pass, errors, alarms
+.venv/bin/telaius sms backfill            # once: import received messages from sms.jsonl
+```
 
 Each call writes `calls/<date>_<time>_<callee>/` (gitignored) with `call.mp3` (both sides, via ffmpeg; `call.wav` if ffmpeg is missing), a readable `transcript.txt` and `result.json`: outcome (`done` / `partial` / `failed` / `no_task` / `unknown`), summary for the owner, `data` and `unresolved` (see `result_schema` under MCP), end reason (`bot_goodbye`, `remote_hangup`, `max_duration`, `not_answered: …`, `cancelled`), network and the full transcript. The bot reports through its `end_call` tool. If the callee hangs up first, the bot is asked for the result afterwards (`report_result`).
 
@@ -215,7 +232,7 @@ from [Linux device setup](#linux-device-setup) (ModemManager off the modem, `dia
 - `/config`, mounted read-only: `telaius.toml` (policy), `contacts.toml` and `.env` (`XAI_API_KEY`,
   `TELAIUS_MCP_TOKEN`). The server cannot change them; nothing secret is in the image
   (`.dockerignore` keeps `.env`, `telaius.toml`, `contacts.toml`, `calls/` and `messages/` out).
-- two volumes: `/data/calls` (call records) and `/data/messages` (the SMS journal behind the daily
+- two volumes: `/data/calls` (call records) and `/data/messages` (the SMS archive and the journal behind the daily
   SMS limit).
 
 ```bash
@@ -252,7 +269,7 @@ still use it: relay audio travels over interface 4, and `audio auto` tries it fi
 | `end_call` | `call_id` | `{ok, state, was_running}`; a finished call is not an error |
 | `list_calls` | `limit`, optional `contact` (id, name or alias) | `{calls: [...]}`, newest first, in brief, each with its `contact` |
 | `send_sms` | `contact` or `phone_number`, `text` | `{ok, parts, message_refs}` |
-| `list_sms` | `unread_only`, `limit` | `{messages: [...]}`, long messages joined |
+| `list_sms` | `unread_only`, `limit` | `{messages: [...]}` from the archive, long messages joined; `on_sim` false once freed from the SIM |
 
 Calls are asynchronous: `make_call` starts the background worker (as `telaius call --detach`
 does) and returns; closing the client does not end the call. The worker is started through a

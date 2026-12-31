@@ -423,9 +423,13 @@ async def list_sms(
     unread_only: Annotated[bool, Field(description="Only messages not read before")] = False,
     limit: Annotated[int, Field(ge=1, le=100)] = 20,
 ) -> dict:
-    """Received SMS on the SIM, newest first, with long messages joined from their parts."""
+    """Received SMS, newest first, with long messages joined from their parts.
+
+    Telaius archives incoming SMS and frees the SIM in the background, so a message that is no longer
+    on the SIM is still listed (`on_sim` false, `id` null). `unread_only` returns each message once.
+    """
     with _tool_errors():
-        return {"messages": (await asyncio.to_thread(read_inbox, unread_only))[:limit]}
+        return {"messages": await asyncio.to_thread(read_inbox, unread_only, False, None, limit)}
 
 
 def _port(text):

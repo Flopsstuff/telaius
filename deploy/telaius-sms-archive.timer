@@ -1,0 +1,18 @@
+# systemd user timer: an SMS archiver pass every two minutes.
+#
+#   cp deploy/telaius-sms-archive.service deploy/telaius-sms-archive.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now telaius-sms-archive.timer
+#   systemctl --user list-timers telaius-sms-archive.timer
+#
+# A pass that meets a call or another modem user skips; the next one runs two minutes later.
+[Unit]
+Description=Telaius: archive incoming SMS every two minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
