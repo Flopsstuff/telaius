@@ -12,8 +12,9 @@ from pathlib import Path
 from telaius import at as at_module, qmi as qmi_module
 from telaius.callspec import AUDIO_PATHS, CallSpec
 from telaius.callstore import find_call, list_calls, read_status, request_cancel
-from telaius.config import REPO_ROOT, calls_path, load_config, setting
+from telaius.config import REPO_ROOT, calls_path, load_config, messages_path, setting
 from telaius.errors import ModemBusy, ModemNotFound, ModemNotReady, PolicyDenied, TelaiusError
+from telaius.inbox import archive_once, archive_status, import_journal
 from telaius.lock import ModemLock
 from telaius.logs import setup
 from telaius.policy import from_config
@@ -56,6 +57,9 @@ def parser():
     send = sms.add_parser("send"); send.add_argument("number"); send.add_argument("text", nargs="?"); send.add_argument("--file", type=Path)
     listing = sms.add_parser("list"); listing.add_argument("--unread", action="store_true"); listing.add_argument("--all-storages", action="store_true")
     read = sms.add_parser("read"); read.add_argument("id")
+    archive = sms.add_parser("archive"); mode = archive.add_mutually_exclusive_group()
+    mode.add_argument("--status", action="store_true"); mode.add_argument("--dry-run", action="store_true"); mode.add_argument("--delete", action="store_true")
+    sms.add_parser("backfill")
     delete = sms.add_parser("delete"); delete.add_argument("id", nargs="?"); delete.add_argument("--read", action="store_true"); delete.add_argument("--all", action="store_true", dest="all_messages")
     return ap
 
@@ -138,6 +142,10 @@ def run(a):
             return send_sms(a.number, text, cfg)
         if a.sms_command == "list": return list_sms(a.unread, a.all_storages, cfg)
         if a.sms_command == "read": return read_sms(a.id, cfg)
+        if a.sms_command == "archive":
+            if a.status: return archive_status(cfg)
+            return archive_once(cfg, delete=True if a.delete else False if a.dry_run else None)
+        if a.sms_command == "backfill": return import_journal(messages_path(cfg))
         if not (a.id or a.read or a.all_messages): raise ValueError("provide an ID, --read, or --all")
         return delete_sms([a.id] if a.id else None, a.read, a.all_messages, cfg)
     if a.relay_command == "status": return relay_status()
@@ -159,6 +167,8 @@ def main(argv=None):
                 return 10
             if result.get("final_status") == "failed":
                 return 1
+        if a.command == "sms" and a.sms_command == "archive" and isinstance(result, dict) and result.get("alarms"):
+            return 1
         return 0
     except TelaiusError as error:
         emit({"ok": False, "error": {"code": error.code, "message": str(error)}} if a.json_output else f"{error.code}: {error}", a.json_output)

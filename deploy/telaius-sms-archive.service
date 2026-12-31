@@ -1,0 +1,17 @@
+# systemd user unit: one pass of the SMS archiver. deploy/telaius-sms-archive.timer starts it.
+#
+#   systemctl --user start telaius-sms-archive       # one pass now
+#   journalctl --user -u telaius-sms-archive         # the log
+#
+# The paths assume the repository in ~/projects/telaius with its own .venv. Whether the pass also
+# deletes archived messages from the SIM is `[sms_archive] delete` in telaius.toml (off by default).
+# The unit fails when the SIM is nearly full or no pass has succeeded for an hour; add
+# OnFailure= in a drop-in to be told about it.
+[Unit]
+Description=Telaius: archive incoming SMS and free the SIM
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/projects/telaius
+ExecStart=%h/projects/telaius/.venv/bin/telaius sms archive
+TimeoutStartSec=2min

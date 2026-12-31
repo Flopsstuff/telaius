@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import random
 import re
 from dataclasses import dataclass
@@ -265,53 +266,27 @@ class SmsService:
                 "warning": "message has more than 6 parts" if len(parts) > 6 else None}
 
     def journal(self, direction, number, text, parts, refs=None, error=None, **extra):
-        self.messages_dir.mkdir(parents=True, exist_ok=True)
+        from telaius.inbox import private_dirs
+        private_dirs(self.messages_dir)
         record = {"direction": direction, "number": number, "text": text,
                   "time": dt.datetime.now(dt.timezone.utc).isoformat(), "parts": parts,
                   "message_refs": refs or [], "error": error}
         record.update(extra)
-        with (self.messages_dir / "sms.jsonl").open("a", encoding="utf-8") as target:
+        fd = os.open(self.messages_dir / "sms.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as target:
             target.write(json.dumps(record, ensure_ascii=False) + "\n")
 
-    def list(self, unread=False, all_storages=False):
-        dev, at = self._channel(); messages = []
+    def list(self, unread=False, all_storages=False, limit=None, options=None):
+        """Received messages from the archive; each pass first archives what is new on the SIM.
+
+        `all_storages` is kept for the CLI flag: the archive always covers SM and ME.
+        """
+        from telaius.inbox import list_messages, settings
+        dev, at = self._channel()
         try:
-            self._ok(at.send("AT+CMGF=0"), "AT+CMGF=0")
-            current = at.send("AT+CPMS?")
-            storages = ["SM", "ME"] if all_storages else ([re.search(r'\+CPMS:\s*"([A-Z]+)"', current).group(1)] if re.search(r'\+CPMS:\s*"([A-Z]+)"', current) else ["SM"])
-            for storage in storages:
-                self._ok(at.send(f'AT+CPMS="{storage}"'), "AT+CPMS")
-                response = at.send(f"AT+CMGL={0 if unread else 4}", wait=20)
-                lines = [line.strip() for line in response.splitlines() if line.strip()]
-                for index, line in enumerate(lines):
-                    match = re.match(r"\+CMGL:\s*(\d+),(\d+),", line)
-                    if match and index + 1 < len(lines):
-                        metadata = {"id": f"{storage}:{match.group(1)}", "storage": storage,
-                                    "index": int(match.group(1)), "unread": int(match.group(2)) == 0}
-                        try:
-                            decoded = decode_deliver(lines[index + 1])
-                        except (IndexError, UnicodeError, ValueError) as error:
-                            messages.append({**metadata, "error": str(error)})
-                        else:
-                            messages.append({**decoded, **metadata})
+            return list_messages(self.messages_dir, at, options or settings({}), unread, limit)
         finally:
             close_modem(dev, [IF_AT])
-        joined = join_messages(messages)
-        journal = self.messages_dir / "sms.jsonl"
-        known = set()
-        if journal.exists():
-            for line in journal.read_text().splitlines():
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                if record.get("direction") == "in":
-                    known.update(record.get("ids", []))
-        for message in joined:
-            if "error" not in message and not set(message["ids"]).issubset(known):
-                self.journal("in", message["sender"], message["text"], len(message["ids"]),
-                             ids=message["ids"], received_at=message["timestamp"])
-        return joined
 
     def read(self, identifier):
         storage, index = _identifier(identifier)
@@ -351,10 +326,11 @@ def send_sms(number, text, config=None):
         return service.send(number, text, from_config(config, calls_path(config)))
 
 
-def list_sms(unread=False, all_storages=False, config=None):
+def list_sms(unread=False, all_storages=False, config=None, limit=None):
+    from telaius.inbox import settings
     config = load_config() if config is None else config
     with ModemLock("list SMS"):
-        return SmsService(messages_path(config)).list(unread, all_storages)
+        return SmsService(messages_path(config)).list(unread, all_storages, limit, settings(config))
 
 
 def read_sms(identifier, config=None):
